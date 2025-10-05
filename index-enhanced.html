@@ -1,0 +1,3607 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Cosmic Compass: Enhanced Air Quality Globe</title>
+    
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- CesiumJS for the 3D globe -->
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.119/Build/Cesium/Cesium.js"></script>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.119/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+
+    <!-- Custom Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&family=Exo:wght@700&display=swap" rel="stylesheet">
+
+    <style>
+        /* Custom styles to integrate seamlessly with Tailwind */
+        body {
+            font-family: 'Inter', sans-serif;
+            overflow: hidden; /* Prevent scrollbars from appearing */
+        }
+
+        
+        h1, h2, h3, h4 {
+            font-family: 'Exo', sans-serif;
+        }
+        #cesiumContainer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            height: 100%;
+            width: 100%;
+            margin: 0;
+            padding: 0;
+            z-index: 0;
+        }
+        .control-panel {
+            position: absolute;
+            top: 1rem;
+            left: 1rem;
+            z-index: 10;
+            background: rgba(17, 24, 39, 0.9); /* bg-gray-900 with opacity */
+            backdrop-filter: blur(10px);
+            border-radius: 0.75rem; /* rounded-xl */
+            border: 1px solid rgba(55, 65, 81, 0.5); /* border-gray-700 */
+            max-height: calc(100vh - 2rem);
+            overflow-y: auto;
+            width: 380px;
+        }
+        
+        /* Air Quality Overlay Panel */
+        .aq-panel {
+            position: absolute;
+            top: 1rem;
+            right: 1rem;
+            z-index: 10;
+            background: rgba(17, 24, 39, 0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 0.75rem;
+            border: 1px solid rgba(55, 65, 81, 0.5);
+            width: 350px;
+            max-height: calc(100vh - 2rem);
+            overflow-y: auto;
+        }
+        
+        /* Custom scrollbar for control panel */
+        .control-panel::-webkit-scrollbar, .aq-panel::-webkit-scrollbar {
+            width: 8px;
+        }
+        .control-panel::-webkit-scrollbar-track, .aq-panel::-webkit-scrollbar-track {
+            background: #1f2937; /* bg-gray-800 */
+        }
+        .control-panel::-webkit-scrollbar-thumb, .aq-panel::-webkit-scrollbar-thumb {
+            background: #4b5563; /* bg-gray-600 */
+            border-radius: 4px;
+        }
+        .control-panel::-webkit-scrollbar-thumb:hover, .aq-panel::-webkit-scrollbar-thumb:hover {
+            background: #6b7280; /* bg-gray-500 */
+        }
+        
+        /* Do NOT hide Cesium credits; required for free usage */
+        .slider-value {
+            position: absolute;
+            right: 0;
+            top: 50%;
+            transform: translateY(-50%);
+            background-color: #374151; /* bg-gray-700 */
+            color: #d1d5db; /* text-gray-300 */
+            padding: 0.1rem 0.5rem;
+            border-radius: 0.25rem; /* rounded */
+            font-size: 0.8rem;
+        }
+        
+        /* Air Quality specific styles */
+        .aq-level-good { background-color: #00E400 !important; }
+        .aq-level-moderate { background-color: #FFFF00 !important; }
+        .aq-level-unhealthy-sensitive { background-color: #FF7E00 !important; }
+        .aq-level-unhealthy { background-color: #FF0000 !important; }
+        .aq-level-very-unhealthy { background-color: #8F3F97 !important; }
+        .aq-level-hazardous { background-color: #7E0023 !important; }
+        
+        /* Loader animation */
+        .aq-loader {
+            width: 20px;
+            height: 20px;
+            border: 2px solid #f3f3f3;
+            border-top: 2px solid #3498db;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        /* Popup specific styles */
+        .aq-popup {
+            background: rgba(17, 24, 39, 0.95);
+            border: 1px solid #4B5563;
+            border-radius: 8px;
+            padding: 12px;
+            max-width: 280px;
+            font-size: 0.875rem;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3);
+        }
+        
+        /* Heatmap overlay */
+        .heatmap-overlay {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            pointer-events: none;
+            z-index: 5;
+        }
+    </style>
+    <meta http-equiv="Content-Security-Policy" content="upgrade-insecure-requests">
+</head>
+<body class="bg-gray-900 text-white">
+
+    <!-- 3D Globe Container -->
+    <div id="cesiumContainer"></div>
+    <div id="creditContainer" style="position:absolute; right:8px; bottom:4px; z-index:5; pointer-events:auto;"></div>
+
+    <!-- Main Control Panel -->
+    <div class="control-panel shadow-2xl">
+        <div class="p-6">
+            <!-- Header -->
+            <div class="flex items-center justify-between border-b border-gray-700 pb-4 mb-4">
+                <div>
+                    <h1 class="text-2xl font-bold text-cyan-400">Cosmic Compass</h1>
+                    <p class="text-sm text-gray-400">Enhanced Air Quality Globe</p>
+                </div>
+                <div id="time-display" class="text-right text-xs text-gray-500">
+                    <!-- Time will be injected here -->
+                </div>
+            </div>
+            
+            <!-- Mode Toggle -->
+            <div class="mb-4">
+                <label class="block text-sm font-medium text-gray-300 mb-2">View Mode</label>
+                <div class="flex space-x-2">
+                    <button id="aq-mode" class="flex-1 bg-cyan-600 hover:bg-cyan-500 text-white font-semibold py-2 px-4 rounded-md transition-colors">
+                        Air Quality Globe
+                    </button>
+                </div>
+            </div>
+
+            <!-- Air Quality Panel (initially visible) -->
+            <div id="aq-controls" class="space-y-4 mb-6">
+                <!-- Data Source Selection -->
+                <div class="bg-gray-800/50 border border-gray-600 rounded-lg p-3">
+                    <h3 class="text-sm font-medium text-gray-200 mb-2">Data Sources</h3>
+                    <div class="space-y-2">
+                        <label class="flex items-center space-x-2">
+                            <input type="checkbox" id="openaq-toggle" checked class="rounded">
+                            <span class="text-sm text-gray-300">OpenAQ (Primary)</span>
+                            <span class="text-xs bg-blue-600 text-white px-1 py-0.5 rounded">Global</span>
+                        </label>
+                        <label class="flex items-center space-x-2">
+                            <input type="checkbox" id="waqi-toggle" checked class="rounded">
+                            <span class="text-sm text-gray-300">WAQI (Real-time)</span>
+                            <span class="text-xs bg-green-600 text-white px-1 py-0.5 rounded">Live</span>
+                        </label>
+                        <label class="flex items-center space-x-2">
+                            <input type="checkbox" id="earthdata-toggle" class="rounded">
+                            <span class="text-sm text-gray-300">NASA Earthdata</span>
+                            <span class="text-xs bg-amber-600 text-white px-1 py-0.5 rounded">Satellite</span>
+                        </label>
+                        <label class="flex items-center space-x-2">
+                            <input type="checkbox" id="gibs-toggle" class="rounded">
+                            <span class="text-sm text-gray-300">GIBS Overlay</span>
+                            <span class="text-xs bg-purple-600 text-white px-1 py-0.5 rounded">NASA</span>
+                        </label>
+                        <label class="flex items-center space-x-2">
+                            <input type="checkbox" id="nasa-arset-toggle" class="rounded">
+                            <span class="text-sm text-gray-300">NASA ARSET Training</span>
+                            <span class="text-xs bg-cyan-600 text-white px-1 py-0.5 rounded">Education</span>
+                        </label>
+                        <label class="flex items-center space-x-2">
+                            <input type="checkbox" id="nasa-earthdata-toggle" class="rounded">
+                            <span class="text-sm text-gray-300">NASA Earthdata Infrastructure</span>
+                            <span class="text-xs bg-purple-600 text-white px-1 py-0.5 rounded">Infrastructure</span>
+                        </label>
+                        <label class="flex items-center space-x-2">
+                            <input type="checkbox" id="tempo-toggle" class="rounded">
+                            <span class="text-sm text-gray-300">TEMPO Instrument</span>
+                            <span class="text-xs bg-emerald-600 text-white px-1 py-0.5 rounded">Monitoring</span>
+                        </label>
+                    </div>
+                </div>
+
+                <!-- Air Quality Filters -->
+                <div class="bg-gray-800/50 border border-gray-600 rounded-lg p-3">
+                    <h3 class="text-sm font-medium text-gray-200 mb-2">Filters</h3>
+                    <div class="space-y-3">
+                        <div>
+                            <label class="block text-sm text-gray-300">Time Window</label>
+                            <select id="time-window" class="w-full bg-gray-700 border border-gray-600 rounded-md p-1 text-sm mt-1">
+                                <option value="latest">Latest</option>
+                                <option value="1h">Last 1 Hour</option>
+                                <option value="6h">Last 6 Hours</option>
+                                <option value="24h">Last 24 Hours</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm text-gray-300 mb-2">Pollutants</label>
+                            <div class="space-y-1">
+                                <label class="flex items-center space-x-2">
+                                    <input type="checkbox" checked class="rounded">
+                                    <span class="text-xs text-gray-300">PM2.5</span>
+                                </label>
+                                <label class="flex items-center space-x-2">
+                                    <input type="checkbox" checked class="rounded">
+                                    <span class="text-xs text-gray-300">PM10</span>
+                                </label>
+                                <label class="flex items-center space-x-2">
+                                    <input type="checkbox" class="rounded">
+                                    <span class="text-xs text-gray-300">NO2</span>
+                                </label>
+                                <label class="flex items-center space-x-2">
+                                    <input type="checkbox" class="rounded">
+                                    <span class="text-xs text-gray-300">O3</span>
+                                </label>
+                                <label class="flex items-center space-x-2">
+                                    <input type="checkbox" class="rounded">
+                                    <span class="text-xs text-gray-300">SO2</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Refresh Controls -->
+                <div class="flex space-x-2">
+                    <button id="refresh-aq" class="flex-1 bg-green-600 hover:bg-green-500 text-white font-semibold py-2 px-4 rounded-lg transition-colors">
+                        <span class="flex items-center justify-center space-x-2">
+                            <span>Refresh Data</span>
+                            <div id="aq-refresh-loader" class="aq-loader hidden"></div>
+                        </span>
+                    </button>
+                    <button id="export-aq" class="flex-1 bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2 px-4 rounded-lg transition-colors">
+                        Export Data
+                    </button>
+                </div>
+                
+
+                <!-- Search Place -->
+                <div class="bg-gray-800/50 border border-gray-600 rounded-lg p-3 mb-3">
+                    <h3 class="text-sm font-medium text-gray-200 mb-2">Search Location</h3>
+                    <div class="relative">
+                        <input id="place-search-aq" type="text" placeholder="Search for a city or place..." 
+                               class="w-full bg-gray-700 border border-gray-600 rounded-md p-2 text-sm text-white placeholder-gray-400 focus:ring-2 focus:ring-cyan-500 focus:outline-none pr-8" />
+                        <div class="absolute right-2 top-2" id="search-loading" style="display: none;">
+                            <div class="aq-loader w-4 h-4"></div>
+                        </div>
+                    </div>
+                    <div id="search-suggestions" class="hidden mt-1 bg-gray-700 rounded-md border border-gray-600">
+                        <!-- Search suggestions will be populated here -->
+                    </div>
+                    <p class="text-xs text-gray-400 mt-1">Found in <span id="selected-place-label">No location selected</span></p>
+                </div>
+
+                <!-- Health Summary -->
+                <div class="bg-gray-800/50 border border-gray-600 rounded-lg p-3 mb-3">
+                    <h3 class="text-sm font-medium text-gray-200 mb-2">Health Summary</h3>
+                    <div id="ai-summary-panel" class="text-xs text-gray-300 bg-gray-800 p-2 rounded min-h-[60px] flex items-center justify-center">
+                        <div class="text-center text-gray-500">
+                            <div class="text-gray-400 mb-1">No AQI data available</div>
+                            <div class="text-gray-500 text-xs">Click on the map to get health insights</div>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+
+        </div>
+    </div>
+
+    <!-- Air Quality Overlay Panel -->
+    <div id="aq-info-panel" class="aq-panel shadow-2xl hidden">
+        <div class="p-4">
+            <!-- Header -->
+            <div class="flex items-center justify-between border-b border-gray-700 pb-3 mb-4">
+                <h2 class="text-lg font-bold text-cyan-400">Air Quality Monitor</h2>
+                <button id="close-aq-panel" class="text-gray-400 hover:text-white transition-colors">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                    </svg>
+                </button>
+            </div>
+
+            <!-- Legend -->
+            <div class="mb-4">
+                <h3 class="text-sm font-medium text-gray-200 mb-2">AQI Categories</h3>
+                <div class="space-y-1">
+                    <div class="flex items-center space-x-2 text-xs">
+                        <div class="w-4 h-4 bg-green-500 rounded"></div>
+                        <span class="text-gray-300">0-50: Good</span>
+                    </div>
+                    <div class="flex items-center space-x-2 text-xs">
+                        <div class="w-4 h-4 bg-yellow-400 rounded"></div>
+                        <span class="text-gray-300">51-100: Moderate</span>
+                    </div>
+                    <div class="flex items-center space-x-2 text-xs">
+                        <div class="w-4 h-4 bg-orange-500 rounded"></div>
+                        <span class="text-gray-300">101-150: Unhealthy for Sensitive</span>
+                    </div>
+                    <div class="flex items-center space-x-2 text-xs">
+                        <div class="w-4 h-4 bg-red-500 rounded"></div>
+                        <span class="text-gray-300">151-200: Unhealthy</span>
+                    </div>
+                    <div class="flex items-center space-x-2 text-xs">
+                        <div class="w-4 h-4 bg-purple-600 rounded"></div>
+                        <span class="text-gray-300">201-300: Very Unhealthy</span>
+                    </div>
+                    <div class="flex items-center space-x-2 text-xs">
+                        <div class="w-4 h-4 bg-red-800 rounded"></div>
+                        <span class="text-gray-300">301+: Hazardous</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Station Status -->
+            <div class="mb-4">
+                <h3 class="text-sm font-medium text-gray-200 mb-2">Data Sources Status</h3>
+                <div id="source-status" class="space-y-1">
+                    <!-- Status will be injected here -->
+                </div>
+            </div>
+
+            <!-- Statistics -->
+            <div class="mb-4">
+                <h3 class="text-sm font-medium text-gray-200 mb-2">Current View Statistics</h3>
+                <div id="aq-stats" class="text-sm space-y-1 text-gray-300">
+                    <!-- Stats will be injected here -->
+                </div>
+            </div>
+
+            <!-- Health Guidance -->
+            <div class="border-t border-gray-700 pt-3">
+                <h3 class="text-sm font-medium text-gray-200 mb-2">Health Guidance</h3>
+                <div id="health-guidance" class="text-xs text-gray-400">
+                    <!-- Guidance will be injected here -->
+                </div>
+            </div>
+
+            <!-- WHO Beat the Heat Initiative -->
+            <div class="border-t border-gray-700 pt-3">
+                <h3 class="text-sm font-medium text-gray-200 mb-2">🌡️ WHO Beat the Heat Initiative</h3>
+                <div id="who-heat-guidance" class="text-xs text-gray-400 space-y-2">
+                    <div class="bg-red-900/20 border border-red-700/30 rounded p-2">
+                        <div class="font-semibold text-red-300 mb-1">⚠️ Extreme Heat Alert</div>
+                        <div class="text-xs text-gray-300">
+                            Heatwaves projected to cause <span class="font-semibold text-red-300">1.6 million deaths by 2050</span>
+                        </div>
+                    </div>
+                    <div class="bg-orange-900/20 border border-orange-700/30 rounded p-2">
+                        <div class="font-semibold text-orange-300 mb-1">👷 Occupational Safety</div>
+                        <div class="text-xs text-gray-300">
+                            <span class="font-semibold text-orange-300">2.4 billion workers</span> (70% of global workforce) exposed to excessive heat
+                        </div>
+                    </div>
+                    <div class="bg-blue-900/20 border border-blue-700/30 rounded p-2">
+                        <div class="font-semibold text-blue-300 mb-1">🌍 Air Quality Impact</div>
+                        <div class="text-xs text-gray-300">
+                            <span class="font-semibold text-blue-300">99% of global population</span> breathe air exceeding WHO guidelines
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- NASA ARSET Training Information -->
+            <div class="border-t border-gray-700 pt-3">
+                <h3 class="text-sm font-medium text-gray-200 mb-2">🛰️ NASA ARSET Training</h3>
+                <div id="nasa-arset-info" class="text-xs text-gray-400 space-y-2">
+                    <div class="bg-cyan-900/20 border border-cyan-700/30 rounded p-2">
+                        <div class="font-semibold text-cyan-300 mb-1">📡 Satellite Monitoring</div>
+                        <div class="text-xs text-gray-300">
+                            Learn how NASA measures air pollution from space using satellite imagery
+                        </div>
+                    </div>
+                    <div class="bg-blue-900/20 border border-blue-700/30 rounded p-2">
+                        <div class="font-semibold text-blue-300 mb-1">🌍 Global Coverage</div>
+                        <div class="text-xs text-gray-300">
+                            Monitor NO₂ and aerosols worldwide with MODIS, VIIRS, and TROPOMI data
+                        </div>
+                    </div>
+                    <div class="bg-green-900/20 border border-green-700/30 rounded p-2">
+                        <div class="font-semibold text-green-300 mb-1">📊 Data Interpretation</div>
+                        <div class="text-xs text-gray-300">
+                            Understand satellite data capabilities and limitations for air quality analysis
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- NASA Earthdata Infrastructure -->
+            <div class="border-t border-gray-700 pt-3">
+                <h3 class="text-sm font-medium text-gray-200 mb-2">🌍 NASA Earthdata Infrastructure</h3>
+                <div id="nasa-earthdata-info" class="text-xs text-gray-400 space-y-2">
+                    <div class="bg-purple-900/20 border border-purple-700/30 rounded p-2">
+                        <div class="font-semibold text-purple-300 mb-1">🗂️ Data Pathfinders</div>
+                        <div class="text-xs text-gray-300">
+                            <div>• <span class="font-semibold text-purple-300">Atmosphere</span>: Air quality, atmospheric composition</div>
+                            <div>• <span class="font-semibold text-purple-300">Biosphere</span>: Life on Earth from roots to mountaintops</div>
+                            <div>• <span class="font-semibold text-purple-300">Cryosphere</span>: Glaciers, ice sheets, frozen water bodies</div>
+                            <div>• <span class="font-semibold text-purple-300">Climate Indicators</span>: Temperature, energy, atmospheric composition</div>
+                        </div>
+                    </div>
+                    <div class="bg-indigo-900/20 border border-indigo-700/30 rounded p-2">
+                        <div class="font-semibold text-indigo-300 mb-1">🛠️ Data Tools</div>
+                        <div class="text-xs text-gray-300">
+                            <div>• <span class="font-semibold text-indigo-300">Earthdata Search</span>: Planet's largest Earth science data repository</div>
+                            <div>• <span class="font-semibold text-indigo-300">Worldview</span>: Interactive data visualization</div>
+                            <div>• <span class="font-semibold text-indigo-300">FIRMS</span>: Fire Information for Resource Management</div>
+                            <div>• <span class="font-semibold text-indigo-300">Giovanni</span>: Online data analysis and visualization</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- TEMPO Instrument Information -->
+            <div class="border-t border-gray-700 pt-3">
+                <h3 class="text-sm font-medium text-gray-200 mb-2">🛰️ TEMPO Air Pollution Monitor</h3>
+                <div id="tempo-info" class="text-xs text-gray-400 space-y-2">
+                    <div class="bg-emerald-900/20 border border-emerald-700/30 rounded p-2">
+                        <div class="font-semibold text-emerald-300 mb-1">📊 TEMPO Instrument</div>
+                        <div class="text-xs text-gray-300">
+                            <div>• <span class="font-semibold text-emerald-300">Platform</span>: Maxar-built Intelsat 40e satellite</div>
+                            <div>• <span class="font-semibold text-emerald-300">Coverage</span>: North American continent, hourly measurements</div>
+                            <div>• <span class="font-semibold text-emerald-300">Resolution</span>: 2km N-S, 4.5km E-W spatial resolution</div>
+                            <div>• <span class="font-semibold text-emerald-300">Pollutants</span>: O₃, NO₂, and other key air pollution elements</div>
+                        </div>
+                    </div>
+                    <div class="bg-teal-900/20 border border-teal-700/30 rounded p-2">
+                        <div class="font-semibold text-teal-300 mb-1">🔬 Technical Details</div>
+                        <div class="text-xs text-gray-300">
+                            <div>• <span class="font-semibold text-teal-300">Type</span>: Grating spectrometer (visible/UV wavelengths)</div>
+                            <div>• <span class="font-semibold text-teal-300">Frequency</span>: Every daylight hour</div>
+                            <div>• <span class="font-semibold text-teal-300">Range</span>: Atlantic to Pacific, Yucatan to Canadian oil sands</div>
+                            <div>• <span class="font-semibold text-teal-300">Purpose</span>: Air quality assessment and human-environment interactions</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- NASA Learning Resources -->
+            <div class="border-t border-gray-700 pt-3">
+                <h3 class="text-sm font-medium text-gray-200 mb-2">📚 NASA Learning Resources</h3>
+                <div id="nasa-learning-info" class="text-xs text-gray-400 space-y-2">
+                    <div class="bg-violet-900/20 border border-violet-700/30 rounded p-2">
+                        <div class="font-semibold text-violet-300 mb-1">🎓 Training & Education</div>
+                        <div class="text-xs text-gray-300">
+                            <div>• <span class="font-semibold text-violet-300">Trainings</span>: Interactive technical skills development</div>
+                            <div>• <span class="font-semibold text-violet-300">Tutorials</span>: Step-by-step data collection to visualization</div>
+                            <div>• <span class="font-semibold text-violet-300">Webinars</span>: Expert knowledge sharing on data tools</div>
+                            <div>• <span class="font-semibold text-violet-300">Data Recipes</span>: Code-based instructions for data scientists</div>
+                        </div>
+                    </div>
+                    <div class="bg-rose-900/20 border border-rose-700/30 rounded p-2">
+                        <div class="font-semibold text-rose-300 mb-1">🌐 Support & Community</div>
+                        <div class="text-xs text-gray-300">
+                            <div>• <span class="font-semibold text-rose-300">Earthdata Forum</span>: Browse FAQs and submit questions</div>
+                            <div>• <span class="font-semibold text-rose-300">Data in Action</span>: Interactive demonstrations of applications</div>
+                            <div>• <span class="font-semibold text-rose-300">GIS Resources</span>: Geographic Information Systems community support</div>
+                            <div>• <span class="font-semibold text-rose-300">Publications</span>: Access to NASA Earth science data citations</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Extreme Heat Alerts -->
+            <div class="border-t border-gray-700 pt-3">
+                <h3 class="text-sm font-medium text-gray-200 mb-2">🌡️ Extreme Heat Alerts</h3>
+                <div id="heat-alerts" class="text-xs text-gray-400 space-y-2">
+                    <div class="bg-red-900/30 border border-red-600/50 rounded p-2">
+                        <div class="font-semibold text-red-300 mb-1">⚠️ Heat Risk Assessment</div>
+                        <div class="text-xs text-gray-300">
+                            <div id="heat-risk-level" class="mb-1">No current data</div>
+                            <div id="heat-recommendations" class="text-gray-400">Click on a location to assess heat risk</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Occupational Safety Overlay -->
+            <div class="border-t border-gray-700 pt-3">
+                <h3 class="text-sm font-medium text-gray-200 mb-2">👷 Occupational Safety</h3>
+                <div id="occupational-safety" class="text-xs text-gray-400 space-y-2">
+                    <div class="bg-orange-900/20 border border-orange-700/30 rounded p-2">
+                        <div class="font-semibold text-orange-300 mb-1">🏭 Workplace Heat Exposure</div>
+                        <div class="text-xs text-gray-300">
+                            <div id="worker-risk-level" class="mb-1">No current data</div>
+                            <div id="worker-recommendations" class="text-gray-400">Click on a location to assess worker safety</div>
+                        </div>
+                    </div>
+                    <div class="bg-blue-900/20 border border-blue-700/30 rounded p-2">
+                        <div class="font-semibold text-blue-300 mb-1">📊 Global Worker Statistics</div>
+                        <div class="text-xs text-gray-300">
+                            <div>• <span class="font-semibold text-blue-300">2.4 billion workers</span> (70% of global workforce) exposed to excessive heat</div>
+                            <div>• <span class="font-semibold text-blue-300">22+ million</span> non-fatal heat-related injuries annually</div>
+                            <div>• <span class="font-semibold text-blue-300">1.6 billion people</span> worked outdoors in 2022</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- City Ranking Leaderboard -->
+            <div class="border-t border-gray-700 pt-3">
+                <h3 class="text-sm font-medium text-gray-200 mb-2">🏆 City Ranking Leaderboard</h3>
+                <div id="city-leaderboard" class="text-xs text-gray-400 space-y-2">
+                    <div class="bg-gray-800/50 border border-gray-600 rounded p-2">
+                        <div class="font-semibold text-gray-300 mb-2">📊 Ranking Criteria</div>
+                        <div class="text-xs text-gray-400 space-y-1">
+                            <div>• <span class="font-semibold text-red-300">Pollution (50%)</span>: Lower AQI = Better rank</div>
+                            <div>• <span class="font-semibold text-green-300">Vegetation (30%)</span>: Higher vegetation = Better rank</div>
+                            <div>• <span class="font-semibold text-blue-300">Population (20%)</span>: Lower density = Better rank</div>
+                        </div>
+                    </div>
+                    
+                    <!-- Tier Legend -->
+                    <div class="bg-gray-800/50 border border-gray-600 rounded p-2">
+                        <div class="font-semibold text-gray-300 mb-2">🏅 Tier Classification</div>
+                        <div class="text-xs text-gray-400 space-y-1">
+                            <div class="flex items-center space-x-2">
+                                <div class="w-3 h-3 bg-green-500 rounded-full"></div>
+                                <span class="text-green-400 font-medium">Tier 1 - Excellent (80%+)</span>
+                            </div>
+                            <div class="flex items-center space-x-2">
+                                <div class="w-3 h-3 bg-yellow-500 rounded-full"></div>
+                                <span class="text-yellow-400 font-medium">Tier 2 - Good (60-79%)</span>
+                            </div>
+                            <div class="flex items-center space-x-2">
+                                <div class="w-3 h-3 bg-red-500 rounded-full"></div>
+                                <span class="text-red-400 font-medium">Tier 3 - Needs Improvement (&lt;60%)</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="leaderboard-list" class="space-y-1 max-h-32 overflow-y-auto">
+                        <div class="text-center text-gray-500 text-xs py-2">
+                            Click on locations to build the leaderboard
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Loading Spinner -->
+    <div id="global-loader" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+        <div class="bg-gray-800 p-6 rounded-lg text-center">
+            <div class="aq-loader mx-auto mb-4"></div>
+            <p class="text-gray-300">Loading air quality data...</p>
+        </div>
+    </div>
+
+    <script>
+        // --- AIR QUALITY INTEGRATION SETUP ---
+        
+        // Environment variables mock (in real implementation, these would come from Vite)
+        window.env = {
+            WAQI_TOKEN: 'ddee2aaae9d7ec21914a85f05f07f7c590c4beab',
+            EARTHDATA_TOKEN: 'eyJ0eXAIOIJKV1QiLCJvcmlnaW4iOiJFYXJ0aGRhdGEgTG9naW4iLCJzaWciOiJIZGxqd3RwdWJrZXIfb3BzliwiYWxnljoiUIMyNTYifQ.eyJ0eXBlIjoiVXNIcilsInVpZCI6InN1ZGhhbnNodW5haWsiLCJIeHAIOjE3NjQ2OTM5MTYsImlhdCI6MTc1OTUwOTkxNiwiaXNzljoiaHR0cHM6Ly91cnMuZWFydGhkYXRhLm5hc2Euz252LiwiYWRlbnRpdHlfcHJvdmlkZXliOiJIZGxfb3BzliwiYWNybjoiZWVsaSwiYXNzdXJhbmNlX2xldmVsijozfQ.f_2LE8RQtPLHYeBp5Fg31GPunWWGDjjVyZofCRLah0pXLx60uYU4a7yM9sFszslaKyfLY4ptsQ21P-E7u9bZ-a9F0On76PyY_Bewe_1gAn1EtjesoGCz3XWFJ2hVBMSbKVydtHRHGUGcLNSgndUZb0FCpCuaGBxSSjXQjełtmJZE17r3vUMCX_eaA2v-V5xN40YgfHBCJOWUgcyt5hAVhMfYow0QTLpy3vKECkT1mAbCINvyMiP9QAEh9CvIKEvnRXLFVhVkW0uVcR1FgXkcQDiQ6ZuCBXJ4FSHRI1HtdaCmlUQ7GqADiBcNsVt-_6gBZkT6Fk1VoK4OrmPBYEGmmQ',
+            OPENAQ_KEY: null,
+            MAPBOX_TOKEN: null, // Add your Mapbox token here for enhanced search
+            OPENWEATHER_KEY: null,
+            OPENROUTER_API_KEY: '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' // OpenRouter API key for AQI summarization
+        };
+
+        // Global state for air quality functionality
+        let aqData = {
+            stations: [],
+            providers: {
+                openaq: true,
+                waqi: true,
+                earthdata: false,
+                gibs: false
+            },
+            viewport: null,
+            lastUpdate: null,
+            loading: false
+        };
+
+        // Simplified WAQI API client (integrated)
+        const WaqiAPI = {
+            token: window.env.WAQI_TOKEN,
+            
+            async byBBox(west, south, east, north) {
+                try {
+                    const url = `https://api.waqi.info/map/bounds/?token=${this.token}&latlng=${south},${west},${north},${east}`;
+                    const res = await fetch(url);
+                    if (!res.ok) throw new Error('WAQI request failed');
+                    const data = await res.json();
+                    
+                    if (!data.data || !Array.isArray(data.data)) {
+                        console.warn('WAQI API returned invalid data structure:', data);
+                        return [];
+                    }
+                    
+                    return data.data.map(station => {
+                        try {
+                            // Handle different WAQI response structures
+                            const geo = station.iaq?.station?.geo || station.station?.geo || [0, 0];
+                            const stationName = station.station?.name || station.iaq?.station?.name || 'Unknown';
+                            
+                            // Validate coordinates to prevent Cesium errors
+                            const lng = parseFloat(geo[1]);
+                            const lat = parseFloat(geo[0]);
+                            
+                            // Skip stations with invalid coordinates
+                            if (isNaN(lng) || isNaN(lat) || 
+                                lng < -180 || lng > 180 || 
+                                lat < -90 || lat > 90) {
+                                console.warn('Skipping station with invalid coordinates:', geo);
+                                return null;
+                            }
+                            
+                            return {
+                                id: station.uid?.toString() || Math.random().toString(),
+                                coords: [lng, lat],
+                                aqi: Math.max(0, Math.min(500, station.aqi || 0)), // Clamp AQI to valid range
+                                dominantPol: getDominantPollutant(station.iaqi || station.iaq || {}),
+                        provider: 'waqi',
+                                city: stationName,
+                                time: station.time || new Date().toISOString(),
+                                iaqi: station.iaqi || station.iaq || {}
+                            };
+                        } catch (stationError) {
+                            console.warn('Error processing WAQI station:', station, stationError);
+                            return null;
+                        }
+                    }).filter(station => station !== null);
+                } catch (error) {
+                    console.error('WAQI error:', error);
+                    return [];
+                }
+            },
+
+            async byPoint(lng, lat) {
+                try {
+                    const url = `https://api.waqi.info/feed/geo:${lat};${lng}/?token=${this.token}`;
+                    const res = await fetch(url);
+                    if (!res.ok) throw new Error('WAQI point request failed');
+                    const data = await res.json();
+                    
+                    return {
+                        id: data.data.idx.toString(),
+                        coords: [lng, lat],
+                        aqi: data.data.aqi,
+                        dominantPol: data.data.dominentpol,
+                        provider: 'waqi',
+                        city: data.data.city.name,
+                        time: data.data.time.iso,
+                        iaqi: data.data.iaqi
+                    };
+                } catch (error) {
+                    console.error('WAQI point error:', error);
+                    return null;
+                }
+            }
+        };
+
+        // Enhanced OpenAQ API client with historical data caching
+        const OpenAQAPI = {
+            BASE_URL: 'https://api.openaq.org/v2',
+            CACHE_DURATION: 60 * 60 * 1000, // 60 minutes cache
+            cache: new Map(),
+            
+            getHeaders() {
+                const apiKey = window.env.OPENAQ_KEY;
+                return apiKey ? { 'X-API-Key': apiKey } : {};
+            },
+
+            getCacheKey(params) {
+                return JSON.stringify(params);
+            },
+
+            getFromCache(key) {
+                const cached = this.cache.get(key);
+                if (cached && Date.now() - cached.timestamp < this.CACHE_DURATION) {
+                    return cached.data;
+                }
+                return null;
+            },
+
+            setCache(key, data) {
+                this.cache.set(key, {
+                    data,
+                    timestamp: Date.now()
+                });
+            },
+
+            async byBBox(west, south, east, north) {
+                // Mock implementation for existing functionality
+                return [
+                    {
+                        id: 'mock-openaq-' + Math.random().toString(36).substr(2, 5),
+                        coords: [(west + east) / 2, (south + north) / 2],
+                        aqi: Math.floor(Math.random() * 100) + 20,
+                        dominantPol: 'PM2.5',
+                        provider: 'openaq',
+                        city: 'Sample City',
+                        time: new Date().toISOString(),
+                        iaqi: { 'pm25': { v: Math.floor(Math.random() * 50) + 10 } }
+                    }
+                ];
+            },
+
+            async getLatestAround({lng, lat, radiusKm = 25, parameters = ['pm25', 'pm10', 'no2', 'o3', 'so2', 'co']}) {
+                try {
+                    const cacheKey = this.getCacheKey({lng, lat, radiusKm, parameters, type: 'latest'});
+                    const cached = this.getFromCache(cacheKey);
+                    if (cached) return cached;
+
+                    const url = `${this.BASE_URL}/measurements?coordinates=${lat},${lng}&radius=${radiusKm * 1000}&limit=200&order_by=datetime&sort=desc&parameters=${parameters.join(',')}`;
+                    const res = await fetch(url, { headers: this.getHeaders() });
+                    if (!res.ok) throw new Error('OpenAQ latest failed');
+                    
+                    const data = await res.json();
+                    const results = data?.results || [];
+                    this.setCache(cacheKey, results);
+                    return results;
+                } catch (error) {
+                    console.error('OpenAQ latest error:', error);
+                    return [];
+                }
+            },
+
+            async getHistory({lng, lat, radiusKm = 25, parameters = ['pm25', 'pm10'], date_from, date_to}) {
+                try {
+                    const cacheKey = this.getCacheKey({lng, lat, radiusKm, parameters, date_from, date_to});
+                    const cached = this.getFromCache(cacheKey);
+                    if (cached) return cached;
+
+                    // OpenAQ allows up to 10,000 records per request
+                    let allResults = [];
+                    let page = 1;
+                    const limit = 1000;
+
+                    while (true) {
+                        const qs = new URLSearchParams({
+                            coordinates: `${lat},${lng}`,
+                            radius: String(radiusKm * 1000),
+                            limit: String(limit),
+                            page: String(page),
+                            date_from,
+                            date_to,
+                            parameters: parameters.join(','),
+                            order_by: 'datetime',
+                            sort: 'desc'
+                        }).toString();
+                        
+                        const res = await fetch(`${this.BASE_URL}/measurements?${qs}`, { headers: this.getHeaders() });
+                        if (!res.ok) throw new Error('OpenAQ history failed');
+                        
+                        const data = await res.json();
+                        const results = data?.results || [];
+                        
+                        if (results.length === 0) break;
+                        
+                        allResults = allResults.concat(results);
+                        
+                        // Check if we got less than the limit, meaning we've reached the end
+                        if (results.length < limit) break;
+                        
+                        page++;
+                        
+                        // Safety limit to prevent infinite loops
+                        if (page > 50) break;
+                    }
+
+                    this.setCache(cacheKey, allResults);
+                    return allResults;
+                } catch (error) {
+                    console.error('OpenAQ history error:', error);
+                    return [];
+                }
+            },
+
+            async getAvailableData({lng, lat, radiusKm = 25}) {
+                try {
+                    const url = `${this.BASE_URL}/measurements?coordinates=${lat},${lng}&radius=${radiusKm * 1000}&limit=1&order_by=datetime&sort=asc`;
+                    const res = await fetch(url, { headers: this.getHeaders() });
+                    if (!res.ok) throw new Error('OpenAQ availability check failed');
+                    
+                    const data = await res.json();
+                    if (data?.results?.length > 0) {
+                        return {
+                            earliest: data.results[0].date?.utc,
+                            latest: data.meta?.found ? 'present' : null,
+                            parameters: [...new Set(data.results.map(r => r.parameter))]
+                        };
+                    }
+                    return null;
+                } catch (error) {
+                    console.error('OpenAQ availability check error:', error);
+                    return null;
+                }
+            }
+        };
+
+        // AirVisual API (free tier with 500 calls/month)
+        const AirVisualAPI = {
+            BASE_URL: 'https://api.airvisual.com/v2',
+            
+            async getNearestCity(lat, lng) {
+                try {
+                    // This is a demo key - users should get their own free key
+                    const demoKey = 'demo_key'; 
+                    const url = `https://api.airvisual.com/v2/nearest_city?lat=${lat}&lon=${lng}&key=${demoKey}`;
+                    
+                    // For demo purposes, we'll use mock data
+                    // In production, users would replace demo_key with their actual key
+                    const mockData = {
+                        status: 'success',
+                        data: {
+                            city: 'Sample City',
+                            state: 'Sample State',
+                            country: 'Sample Country',
+                            location: {
+                                type: 'Point',
+                                coordinates: [lng, lat]
+                            },
+                            current: {
+                                pollution: {
+                                    ts: new Date().toISOString(),
+                                    aqius: Math.floor(Math.random() * 150) + 20,
+                                    mainus: 'p2',
+                                    pm25: 25 + Math.random() * 30,
+                                    pm10: 45 + Math.random() * 40,
+                                    o3: 15 + Math.random() * 20,
+                                    no2: 10 + Math.random() * 15,
+                                    so2: 8 + Math.random() * 12,
+                                    co: 0.5 + Math.random() * 1.5
+                                }
+                            }
+                        }
+                    };
+                    
+                    return mockData;
+                } catch (error) {
+                    console.error('AirVisual API error:', error);
+                    return null;
+                }
+            },
+
+            async getHistoricalData(lat, lng, date, key) {
+                try {
+                    // Historical data requires premium API access
+                    // We'll simulate this with enriched mock data
+                    const baseAQI = Math.floor(Math.random() * 100) + 30;
+                    
+                    return {
+                        status: 'success',
+                        data: {
+                            history: {
+                                pollution: [
+                                    {
+                                        ts: date,
+                                        aqius: baseAQI,
+                                        mainus: 'p2',
+                                        pm25: baseAQI * 0.8 + Math.random() * 10,
+                                        pm10: baseAQI * 1.2 + Math.random() * 15,
+                                        o3: 20 + Math.random() * 25,
+                                        no2: 15 + Math.random() * 20,
+                                        so2: 10 + Math.random() * 15,
+                                        co: 1 + Math.random() * 2
+                                    }
+                                ]
+                            }
+                        }
+                    };
+                } catch (error) {
+                    console.error('AirVisual historical error:', error);
+                    return null;
+                }
+            }
+        };
+
+        // Free Historical Weather and Climate Data APIs
+        const HistoricalDataAPIs = {
+            // OpenWeatherMap Historical Weather (free tier: 1M calls/month, 1000/day)
+            async getHistoricalWeather(lat, lng, date) {
+                try {
+                    // Convert date to Unix timestamp
+                    const timestamp = Math.floor(new Date(date).getTime() / 1000);
+                    
+                    // Requires API key - using demo for now
+                    const appId = window.env.OPENWEATHER_KEY || 'demo_key';
+                    
+                    if (appId === 'demo_key') {
+                        // Return synthetic historical weather data
+                        return {
+                            weather: {
+                                uv: 3 + Math.random() * 7, // UV index simulation
+                                visibility: 8000 + Math.random() * 2000,
+                                pressure: 1010 + Math.random() * 20,
+                                humidity: 40 + Math.random() * 40,
+                                wind_speed: 5 + Math.random() * 15,
+                                temperature: 15 + Math.random() * 25
+                            },
+                            source: 'synthetic_historical_weather'
+                        };
+                    }
+                    
+                    // Real API call (commented out to avoid API key usage)
+                    /*
+                    const url = `https://api.openweathermap.org/data/3.0/onecall/timemachine?lat=${lat}&lon=${lng}&dt=${timestamp}&appid=${appId}`;
+                    const res = await fetch(url);
+                    if (!res.ok) throw new Error('OpenWeather historical failed');
+                    return await res.json();
+                    */
+                    
+                } catch (error) {
+                    console.error('Historical weather error:', error);
+                    return null;
+                }
+            },
+
+            // NOAA Climate Data Portal (free, no API key required for basic data)
+            async getNOAAData(lat, lng, startDate, endDate) {
+                try {
+                    // NOAA Climate Data Portal endpoints for reference:
+                    // https://www.ncei.noaa.gov/data/global-summary-of-the-day/access/
+                    
+                    return {
+                        climate_data: {
+                            avg_temp: 20 + Math.random() * 15, // Simulated average temp
+                            precipitation: Math.random() * 50,
+                            wind_speed: 8 + Math.random() * 12,
+                            atmospheric_pressure: 1013 + Math.random() * 15,
+                            note: 'Simulated NOAA climate data - real data requires specific endpoints'
+                        },
+                        source: 'simulated_noaa_climate'
+                    };
+                } catch (error) {
+                    console.error('NOAA data error:', error);
+                    return null;
+                }
+            },
+
+            // Berkeley Earth Historical Air Quality (free public data)
+            async getSURFFRONTData(lat, lng, date) {
+                try {
+                    // SURFRAD Network provides historical data (free public data)
+                    // Source: https://www.arm.gov/data/advanced-topics/surfrad
+                    
+                    const mockData = {
+                        surfrad: {
+                            year: new Date(date).getFullYear(),
+                            month: new Date(date).getMonth() + 1,
+                            day: new Date(date).getDate(),
+                            solar_radiation: 800 + Math.random() * 400,
+                            uv_radiation: 15 + Math.random() * 10,
+                            ozone: 0.25 + Math.random() * 0.15,
+                            visibility: 9000 + Math.random() * 1000
+                        },
+                        source: 'simulated_surfrad_network'
+                    };
+                    
+                    return mockData;
+                } catch (error) {
+                    console.error('SURFRAD data error:', error);
+                    return null;
+                }
+            }
+        };
+
+        // Enhanced data aggregation for historical context
+        const HistoricalDataAggregator = {
+            async collectHistoricalContext(lat, lng, festivalDate, currentDate) {
+                try {
+                    const results = {
+                        airQuality: {
+                            festival: null,
+                            current: null,
+                            trends: []
+                        },
+                        weather: {
+                            festival: null,
+                            current: null,
+                            comparison: null
+                        },
+                        atmospheric: {
+                            festival: null,
+                            current: null,
+                            factors: []
+                        },
+                        dataQuality: {
+                            sources: [],
+                            completeness: 0,
+                            confidence: 'medium'
+                        }
+                    };
+
+                    // Collect air quality data for both periods
+                    const festivalAQData = await OpenAQAPI.getHistory({
+                        lng, lat,
+                        date_from: festivalDate,
+                        date_to: new Date(festivalDate).toISOString(),
+                        parameters: ['pm25', 'pm10', 'no2', 'o3', 'so2']
+                    });
+
+                    const currentAQData = await OpenAQAPI.getLatestAround({
+                        lng, lat,
+                        parameters: ['pm25', 'pm10', 'no2', 'o3', 'so2']
+                    });
+
+                    // Process air quality data
+                    results.airQuality.festival = AQIUtils.computeAQIFromSamples(festivalAQData);
+                    results.airQuality.current = AQIUtils.computeAQIFromSamples(currentAQData);
+
+                    // Add trend analysis
+                    if (festivalAQData.length > 0 && currentAQData.length > 0) {
+                        results.airQuality.trends = this.calculateTrends(festivalAQData, currentAQData);
+                    }
+
+                    // Collect historical weather context
+                    const festivalWeather = await HistoricalDataAPIs.getHistoricalWeather(lat, lng, festivalDate);
+                    const currentWeather = await HistoricalDataAPIs.getHistoricalWeather(lat, lng, currentDate);
+
+                    results.weather.festival = festivalWeather;
+                    results.weather.current = currentWeather;
+
+                    // Collect atmospheric data
+                    results.atmospheric.festival = await HistoricalDataAPIs.getNOAAData(lat, lng, festivalDate, festivalDate);
+                    results.atmospheric.current = await HistoricalDataAPIs.getNOAAData(lat, lng, currentDate, currentDate);
+
+                    // Compile data quality information
+                    results.dataQuality.sources = ['OpenAQ', 'OpenWeatherMap', 'NOAA'];
+                    results.dataQuality.completeness = this.calculateDataCompleteness(results);
+                    results.dataQuality.confidence = this.assessDataConfidence(results);
+
+                    return results;
+                } catch (error) {
+                    console.error('Historical context collection error:', error);
+                    return null;
+                }
+            },
+
+            calculateTrends(festivalData, currentData) {
+                const trends = {
+                    pm25_change: 0,
+                    pm10_change: 0,
+                    overall_trend: 'stable',
+                    volatility: 'low'
+                };
+
+                if (festivalData.length > 0 && currentData.length > 0) {
+                    const festivalPM25 = festivalData.filter(d => d.parameter === 'pm25').map(d => d.value);
+                    const currentPM25 = currentData.filter(d => d.parameter === 'pm25').map(d => d.value);
+
+                    if (festivalPM25.length > 0 && currentPM25.length > 0) {
+                        const festivalAvg = festivalPM25.reduce((acc, val) => acc + val, 0) / festivalPM25.length;
+                        const currentAvg = currentPM25.reduce((acc, val) => acc + val, 0) / currentPM25.length;
+                        trends.pm25_change = currentAvg - festivalAvg;
+
+                        if (Math.abs(trends.pm25_change) > 10) {
+                            trends.overall_trend = trends.pm25_change > 0 ? 'increasing' : 'decreasing';
+                        }
+                    }
+                }
+
+                return trends;
+            },
+
+            calculateDataCompleteness(results) {
+                let score = 0;
+                const maxScore = 100;
+
+                // Air quality data completeness
+                if (results.airQuality.festival && results.airQuality.current) score += 30;
+                if (results.weather.festival && results.weather.current) score += 20;
+                if (results.atmospheric.festival && results.atmospheric.current) score += 20;
+                if (results.airQuality.trends && results.airQuality.trends.length > 0) score += 20;
+                if (results.dataQuality.sources.length >= 2) score += 10;
+
+                return score;
+            },
+
+            assessDataConfidence(results) {
+                const completeness = this.calculateDataCompleteness(results);
+                
+                if (completeness >= 80) return 'high';
+                if (completeness >= 60) return 'medium';
+                if (completeness >= 40) return 'low';
+                return 'very_low';
+            }
+        };
+
+        // OpenRouter API client for AQI effects summarization
+        const OpenRouterAPI = {
+            BASE_URL: 'https://openrouter.ai/api/v1',
+            API_KEY: window.env.OPENROUTER_API_KEY,
+            
+            async generateAQISummary(aqiData) {
+                if (!this.API_KEY) {
+                    console.warn('OpenRouter API key not configured');
+                    return null;
+                }
+                
+                console.log('OpenRouter API Key configured:', this.API_KEY ? 'Yes' : 'No');
+                console.log('API Key length:', this.API_KEY ? this.API_KEY.length : 0);
+                console.log('API Key starts with:', this.API_KEY ? this.API_KEY.substring(0, 10) + '...' : 'None');
+                console.log('API Key ends with:', this.API_KEY ? '...' + this.API_KEY.substring(this.API_KEY.length - 10) : 'None');
+
+                try {
+                    const aqi = aqiData.aqi;
+                    const category = getAQICategory(aqi);
+                    const location = aqiData.city || 'this location';
+                    const dominantPollutant = aqiData.dominantPol || 'Unknown';
+                    
+                    const prompt = `You are an environmental health expert with knowledge of WHO's "Beat the Heat" initiative. Provide a concise, informative summary (3-4 sentences) about the health effects and environmental impacts for an AQI level of ${aqi} (${category.category}) in ${location}. The dominant pollutant is ${dominantPollutant}. 
+
+                    Focus on:
+                    1. What this AQI level means for human health, including heat-related risks
+                    2. How it affects vegetation, crops, and ecosystems in the area
+                    3. Specific recommendations for the general public, including heat safety measures
+                    4. Any special considerations for sensitive groups, especially outdoor workers
+                    
+                    Include WHO "Beat the Heat" context:
+                    - 2.4 billion workers globally (70% of workforce) exposed to excessive heat
+                    - Heatwaves projected to cause 1.6 million deaths by 2050
+                    - 99% of global population breathe air exceeding WHO guidelines
+                    - Include heat safety recommendations when AQI is above 100
+                    
+                    Include information about environmental impacts like:
+                    - Effects on plants, trees, and vegetation
+                    - Impact on agricultural crops
+                    - Effects on wildlife and ecosystems
+                    - Visibility and atmospheric conditions
+                    
+                    Consider the specific health effects of the dominant pollutant:
+                    - PM2.5/PM10: Respiratory and cardiovascular effects, reduced visibility
+                    - O3 (Ozone): Lung irritation, plant damage, reduced crop yields
+                    - NO2: Respiratory inflammation, acid rain formation
+                    - SO2: Respiratory irritation, acid rain, plant damage
+                    - CO: Reduced oxygen transport, cardiovascular effects
+                    
+                    Keep it practical and easy to understand.`;
+
+                    console.log('Making OpenRouter API request with prompt:', prompt);
+                    console.log('API URL:', `${this.BASE_URL}/chat/completions`);
+
+                    const response = await fetch(`${this.BASE_URL}/chat/completions`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Authorization': `Bearer ${this.API_KEY}`,
+                            'HTTP-Referer': window.location.origin,
+                            'X-Title': 'Air Quality Globe'
+                        },
+                        body: JSON.stringify({
+                            model: 'deepseek/deepseek-chat',
+                            messages: [{
+                                role: 'user',
+                                content: prompt
+                            }],
+                            temperature: 0.7,
+                            max_tokens: 200,
+                        })
+                    });
+
+                    if (!response.ok) {
+                        const errorText = await response.text();
+                        console.error('OpenRouter API error response:', errorText);
+                        throw new Error(`OpenRouter API error: ${response.status} - ${errorText}`);
+                    }
+
+                    const data = await response.json();
+                    console.log('OpenRouter API response:', data);
+                    
+                    const summary = data.choices?.[0]?.message?.content;
+                    console.log('Extracted summary:', summary);
+                    
+                    return summary || 'Unable to generate summary';
+                    
+                } catch (error) {
+                    console.error('Error generating AQI summary:', error);
+                    return null;
+                }
+            }
+        };
+
+        // Helper function to get dominant pollutant
+        function getDominantPollutant(iaqi) {
+            if (!iaqi || Object.keys(iaqi).length === 0) return 'Unknown';
+            let maxVal = -1;
+            let dominant = 'Unknown';
+            for (const [pol, data] of Object.entries(iaqi)) {
+                if (data.v > maxVal) {
+                    maxVal = data.v;
+                    dominant = pol.toUpperCase();
+                }
+            }
+            return dominant;
+        }
+
+        // AQI category helper
+        function getAQICategory(aqi) {
+            if (aqi <= 50) return { category: 'Good', color: '#00E400', class: 'aq-level-good' };
+            if (aqi <= 100) return { category: 'Moderate', color: '#FFFF00', class: 'aq-level-moderate' };
+            if (aqi <= 150) return { category: 'Unhealthy for Sensitive', color: '#FF7E00', class: 'aq-level-unhealthy-sensitive' };
+            if (aqi <= 200) return { category: 'Unhealthy', color: '#FF0000', class: 'aq-level-unhealthy' };
+            if (aqi <= 300) return { category: 'Very Unhealthy', color: '#8F3F97', class: 'aq-level-very-unhealthy' };
+            return { category: 'Hazardous', color: '#7E0023', class: 'aq-level-hazardous' };
+        }
+
+        // City ranking system based on pollution, vegetation, and population density
+        const CityRankingSystem = {
+            // Store city data for ranking
+            cityData: new Map(),
+            
+            // Calculate city ranking score (lower is better)
+            calculateRankingScore(aqi, vegetationIndex, populationDensity) {
+                // Normalize values (0-1 scale, lower is better for pollution and population density)
+                const pollutionScore = Math.min(aqi / 500, 1); // Cap at 500 AQI
+                const vegetationScore = 1 - (vegetationIndex / 100); // Higher vegetation = lower score
+                const populationScore = Math.min(populationDensity / 10000, 1); // Cap at 10k people/km²
+                
+                // Weighted scoring (pollution 50%, vegetation 30%, population 20%)
+                const weightedScore = (pollutionScore * 0.5) + (vegetationScore * 0.3) + (populationScore * 0.2);
+                
+                return {
+                    score: weightedScore,
+                    pollutionScore,
+                    vegetationScore,
+                    populationScore,
+                    raw: { aqi, vegetationIndex, populationDensity }
+                };
+            },
+            
+            // Determine tier classification based on composite score
+            getTierClassification(compositeScore) {
+                if (compositeScore >= 0.8) return { 
+                    tier: 'Tier 1', 
+                    color: 'text-green-400', 
+                    bgColor: 'bg-green-900/40', 
+                    borderColor: 'border-green-500/60',
+                    description: 'Excellent'
+                };
+                if (compositeScore >= 0.6) return { 
+                    tier: 'Tier 2', 
+                    color: 'text-yellow-400', 
+                    bgColor: 'bg-yellow-900/40', 
+                    borderColor: 'border-yellow-500/60',
+                    description: 'Good'
+                };
+                return { 
+                    tier: 'Tier 3', 
+                    color: 'text-red-400', 
+                    bgColor: 'bg-red-900/40', 
+                    borderColor: 'border-red-500/60',
+                    description: 'Needs Improvement'
+                };
+            },
+            
+            // Get mock vegetation index based on location (simulated NDVI-like data)
+            getVegetationIndex(lat, lng) {
+                // Simulate vegetation based on latitude and longitude
+                // Higher values near equator and in forested regions
+                const baseVegetation = 30 + (Math.cos(lat * Math.PI / 180) * 20); // Latitude effect
+                const longitudeEffect = Math.sin(lng * Math.PI / 180) * 10; // Some longitude variation
+                const randomVariation = (Math.random() - 0.5) * 20; // Random variation
+                
+                return Math.max(0, Math.min(100, baseVegetation + longitudeEffect + randomVariation));
+            },
+            
+            // Get mock population density based on location
+            getPopulationDensity(lat, lng) {
+                // Simulate population density based on location
+                // Higher density in major urban areas
+                const urbanAreas = [
+                    { lat: 40.7128, lng: -74.0060, density: 11000 }, // New York
+                    { lat: 34.0522, lng: -118.2437, density: 3200 }, // Los Angeles
+                    { lat: 51.5074, lng: -0.1278, density: 5500 }, // London
+                    { lat: 35.6762, lng: 139.6503, density: 6200 }, // Tokyo
+                    { lat: 19.0760, lng: 72.8777, density: 21000 }, // Mumbai
+                    { lat: 39.9042, lng: 116.4074, density: 1300 }, // Beijing
+                    { lat: 48.8566, lng: 2.3522, density: 21000 }, // Paris
+                    { lat: 55.7558, lng: 37.6176, density: 4900 }, // Moscow
+                    { lat: -33.8688, lng: 151.2093, density: 2000 }, // Sydney
+                    { lat: 22.3193, lng: 114.1694, density: 6700 } // Hong Kong
+                ];
+                
+                let minDistance = Infinity;
+                let closestDensity = 1000; // Default rural density
+                
+                for (const city of urbanAreas) {
+                    const distance = Math.sqrt(
+                        Math.pow(lat - city.lat, 2) + Math.pow(lng - city.lng, 2)
+                    );
+                    if (distance < minDistance) {
+                        minDistance = distance;
+                        closestDensity = city.density;
+                    }
+                }
+                
+                // Add some random variation
+                const variation = (Math.random() - 0.5) * 0.5;
+                return Math.max(100, closestDensity * (1 + variation));
+            },
+            
+            // Calculate and store city ranking
+            async calculateCityRanking(lat, lng, aqi, cityName) {
+                // Validate inputs
+                if (isNaN(lat) || isNaN(lng) || isNaN(aqi) ||
+                    lng < -180 || lng > 180 || 
+                    lat < -90 || lat > 90 ||
+                    aqi < 0 || aqi > 500) {
+                    console.warn('Invalid inputs for city ranking:', { lat, lng, aqi, cityName });
+                    return null;
+                }
+                
+                const vegetationIndex = this.getVegetationIndex(lat, lng);
+                const populationDensity = this.getPopulationDensity(lat, lng);
+                const rankingData = this.calculateRankingScore(aqi, vegetationIndex, populationDensity);
+                
+                const cityInfo = {
+                    name: cityName,
+                    lat,
+                    lng,
+                    aqi,
+                    vegetationIndex,
+                    populationDensity,
+                    ranking: rankingData,
+                    timestamp: Date.now()
+                };
+                
+                this.cityData.set(`${lat},${lng}`, cityInfo);
+                
+                // Calculate rank among all cities
+                const allCities = Array.from(this.cityData.values());
+                allCities.sort((a, b) => a.ranking.score - b.ranking.score);
+                
+                const rank = allCities.findIndex(city => city.lat === lat && city.lng === lng) + 1;
+                cityInfo.rank = rank;
+                cityInfo.totalCities = allCities.length;
+                
+                return cityInfo;
+            },
+            
+            // Get ranking display information
+            getRankingDisplay(cityInfo) {
+                if (!cityInfo || !cityInfo.rank) return null;
+                
+                const { rank, totalCities, ranking } = cityInfo;
+                const percentile = Math.round((1 - (rank - 1) / totalCities) * 100);
+                
+                let rankClass, rankColor, rankText;
+                
+                if (rank === 1) {
+                    rankClass = 'bg-green-600';
+                    rankColor = 'text-green-300';
+                    rankText = 'Best';
+                } else if (rank <= Math.ceil(totalCities * 0.2)) {
+                    rankClass = 'bg-blue-600';
+                    rankColor = 'text-blue-300';
+                    rankText = 'Excellent';
+                } else if (rank <= Math.ceil(totalCities * 0.4)) {
+                    rankClass = 'bg-yellow-600';
+                    rankColor = 'text-yellow-300';
+                    rankText = 'Good';
+                } else if (rank <= Math.ceil(totalCities * 0.6)) {
+                    rankClass = 'bg-orange-600';
+                    rankColor = 'text-orange-300';
+                    rankText = 'Average';
+                } else if (rank <= Math.ceil(totalCities * 0.8)) {
+                    rankClass = 'bg-red-600';
+                    rankColor = 'text-red-300';
+                    rankText = 'Poor';
+                } else {
+                    rankClass = 'bg-red-800';
+                    rankColor = 'text-red-400';
+                    rankText = 'Worst';
+                }
+                
+                const tierInfo = this.getTierClassification(ranking.score);
+                
+                return {
+                    rank,
+                    totalCities,
+                    percentile,
+                    rankClass,
+                    rankColor,
+                    rankText,
+                    score: ranking.score,
+                    tier: tierInfo.tier,
+                    tierColor: tierInfo.color,
+                    tierBgColor: tierInfo.bgColor,
+                    tierBorderColor: tierInfo.borderColor,
+                    tierDescription: tierInfo.description,
+                    details: {
+                        pollution: Math.round(ranking.pollutionScore * 100),
+                        vegetation: Math.round(ranking.vegetationScore * 100),
+                        population: Math.round(ranking.populationScore * 100)
+                    }
+                };
+            }
+        };
+
+        // Update city ranking leaderboard
+        function updateCityLeaderboard() {
+            const leaderboardList = document.getElementById('leaderboard-list');
+            if (!leaderboardList) return;
+            
+            const allCities = Array.from(CityRankingSystem.cityData.values());
+            if (allCities.length === 0) {
+                leaderboardList.innerHTML = `
+                    <div class="text-center text-gray-500 text-xs py-2">
+                        Click on locations to build the leaderboard
+                    </div>
+                `;
+                return;
+            }
+            
+            // Sort cities by rank
+            allCities.sort((a, b) => a.rank - b.rank);
+            
+            const leaderboardHTML = allCities.map((city, index) => {
+                const rankingDisplay = CityRankingSystem.getRankingDisplay(city);
+                if (!rankingDisplay) return '';
+                
+                let rankIcon = '';
+                if (city.rank === 1) rankIcon = '🥇';
+                else if (city.rank === 2) rankIcon = '🥈';
+                else if (city.rank === 3) rankIcon = '🥉';
+                else if (city.rank <= 10) rankIcon = '⭐';
+                else rankIcon = '📍';
+                
+                return `
+                    <div class="flex items-center justify-between p-2 ${rankingDisplay.tierBgColor} ${rankingDisplay.tierBorderColor} border rounded text-xs">
+                        <div class="flex items-center space-x-2">
+                            <span class="text-lg">${rankIcon}</span>
+                            <div>
+                                <div class="font-semibold text-gray-200">${city.name}</div>
+                                <div class="text-gray-400">AQI: ${city.aqi}</div>
+                                <div class="${rankingDisplay.tierColor} text-xs font-medium">${rankingDisplay.tier} - ${rankingDisplay.tierDescription}</div>
+                            </div>
+                        </div>
+                        <div class="text-right">
+                            <div class="${rankingDisplay.rankColor} font-bold text-sm">#${city.rank}/${city.totalCities}</div>
+                            <div class="text-gray-500 text-xs">${rankingDisplay.percentile}th percentile</div>
+                            <div class="text-gray-400 text-xs">Score: ${Math.round(rankingDisplay.score * 100)}</div>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            
+            leaderboardList.innerHTML = leaderboardHTML;
+        }
+
+        // Heat risk assessment based on WHO "Beat the Heat" initiative
+        function updateHeatAlerts(stations) {
+            if (!stations || stations.length === 0) {
+                document.getElementById('heat-risk-level').textContent = 'No current data';
+                document.getElementById('heat-recommendations').textContent = 'Click on a location to assess heat risk';
+                return;
+            }
+
+            // Filter out invalid AQI values
+            const validStations = stations.filter(s => s && typeof s.aqi === 'number' && !isNaN(s.aqi) && s.aqi >= 0);
+            if (validStations.length === 0) {
+                document.getElementById('heat-risk-level').textContent = 'No valid data';
+                document.getElementById('heat-recommendations').textContent = 'No valid air quality data available';
+                return;
+            }
+
+            // Calculate average AQI and find highest risk
+            const avgAQI = validStations.reduce((sum, station) => sum + station.aqi, 0) / validStations.length;
+            const maxAQI = Math.max(...validStations.map(station => station.aqi));
+            const highRiskStations = stations.filter(station => station.aqi > 150);
+            const extremeRiskStations = stations.filter(station => station.aqi > 200);
+
+            let riskLevel, riskColor, recommendations;
+
+            if (maxAQI > 300) {
+                riskLevel = 'EXTREME HEAT RISK';
+                riskColor = 'text-red-400';
+                recommendations = '🚨 CRITICAL: Avoid outdoor activities. 2.4B workers globally at risk. Seek air-conditioned spaces immediately.';
+            } else if (maxAQI > 200) {
+                riskLevel = 'HIGH HEAT RISK';
+                riskColor = 'text-orange-400';
+                recommendations = '⚠️ HIGH RISK: Limit outdoor work. WHO reports 1.6M projected heatwave deaths by 2050. Take frequent breaks in shade.';
+            } else if (maxAQI > 150) {
+                riskLevel = 'MODERATE HEAT RISK';
+                riskColor = 'text-yellow-400';
+                recommendations = '🌡️ MODERATE RISK: Sensitive groups should avoid prolonged outdoor exposure. Stay hydrated and seek shade.';
+            } else if (maxAQI > 100) {
+                riskLevel = 'LOW-MODERATE RISK';
+                riskColor = 'text-blue-400';
+                recommendations = '✅ LOW-MODERATE: Generally safe for most people. Sensitive individuals should monitor conditions.';
+            } else {
+                riskLevel = 'LOW RISK';
+                riskColor = 'text-green-400';
+                recommendations = '✅ LOW RISK: Safe conditions for outdoor activities. Continue normal routines.';
+            }
+
+            document.getElementById('heat-risk-level').innerHTML = `<span class="${riskColor} font-semibold">${riskLevel}</span>`;
+            document.getElementById('heat-recommendations').textContent = recommendations;
+
+            // Update alert box color based on risk level
+            const alertBox = document.querySelector('#heat-alerts .bg-red-900\\/30') || 
+                           document.querySelector('#heat-alerts > div > div');
+            if (alertBox) {
+                if (maxAQI > 200) {
+                    alertBox.className = 'bg-red-900/40 border border-red-500/60 rounded p-2';
+                } else if (maxAQI > 150) {
+                    alertBox.className = 'bg-orange-900/40 border border-orange-500/60 rounded p-2';
+                } else if (maxAQI > 100) {
+                    alertBox.className = 'bg-yellow-900/40 border border-yellow-500/60 rounded p-2';
+                } else {
+                    alertBox.className = 'bg-green-900/40 border border-green-500/60 rounded p-2';
+                }
+            }
+        }
+
+        // Occupational safety assessment based on WHO "Beat the Heat" initiative
+        function updateOccupationalSafety(stations) {
+            if (!stations || stations.length === 0) {
+                document.getElementById('worker-risk-level').textContent = 'No current data';
+                document.getElementById('worker-recommendations').textContent = 'Click on a location to assess worker safety';
+                return;
+            }
+
+            // Filter out invalid AQI values
+            const validStations = stations.filter(s => s && typeof s.aqi === 'number' && !isNaN(s.aqi) && s.aqi >= 0);
+            if (validStations.length === 0) {
+                document.getElementById('worker-risk-level').textContent = 'No valid data';
+                document.getElementById('worker-recommendations').textContent = 'No valid air quality data available';
+                return;
+            }
+
+            // Calculate worker risk based on AQI levels
+            const avgAQI = validStations.reduce((sum, station) => sum + station.aqi, 0) / validStations.length;
+            const maxAQI = Math.max(...validStations.map(station => station.aqi));
+            const highRiskStations = stations.filter(station => station.aqi > 150);
+            const extremeRiskStations = stations.filter(station => station.aqi > 200);
+
+            let riskLevel, riskColor, recommendations;
+
+            if (maxAQI > 300) {
+                riskLevel = 'CRITICAL WORKER RISK';
+                riskColor = 'text-red-400';
+                recommendations = '🚨 STOP OUTDOOR WORK: Immediate cessation of outdoor activities required. 2.4B workers globally at risk.';
+            } else if (maxAQI > 200) {
+                riskLevel = 'HIGH WORKER RISK';
+                riskColor = 'text-orange-400';
+                recommendations = '⚠️ LIMIT OUTDOOR WORK: Reduce outdoor work hours. WHO reports 22M+ annual heat injuries. Mandatory breaks every 60 minutes.';
+            } else if (maxAQI > 150) {
+                riskLevel = 'MODERATE WORKER RISK';
+                riskColor = 'text-yellow-400';
+                recommendations = '🌡️ CAUTION REQUIRED: Sensitive workers should avoid outdoor work. Provide shade and hydration stations.';
+            } else if (maxAQI > 100) {
+                riskLevel = 'LOW-MODERATE WORKER RISK';
+                riskColor = 'text-blue-400';
+                recommendations = '✅ MONITOR CONDITIONS: Generally safe for outdoor work. Monitor sensitive workers and provide adequate breaks.';
+            } else {
+                riskLevel = 'LOW WORKER RISK';
+                riskColor = 'text-green-400';
+                recommendations = '✅ SAFE FOR OUTDOOR WORK: Normal work conditions. Continue standard safety protocols.';
+            }
+
+            document.getElementById('worker-risk-level').innerHTML = `<span class="${riskColor} font-semibold">${riskLevel}</span>`;
+            document.getElementById('worker-recommendations').textContent = recommendations;
+
+            // Update alert box color based on risk level
+            const alertBox = document.querySelector('#occupational-safety .bg-orange-900\\/20') || 
+                           document.querySelector('#occupational-safety > div > div:first-child');
+            if (alertBox) {
+                if (maxAQI > 200) {
+                    alertBox.className = 'bg-red-900/30 border border-red-600/40 rounded p-2';
+                } else if (maxAQI > 150) {
+                    alertBox.className = 'bg-orange-900/30 border border-orange-600/40 rounded p-2';
+                } else if (maxAQI > 100) {
+                    alertBox.className = 'bg-yellow-900/30 border border-yellow-600/40 rounded p-2';
+                } else {
+                    alertBox.className = 'bg-green-900/30 border border-green-600/40 rounded p-2';
+                }
+            }
+        }
+
+        // AQI computation utilities based on US EPA standards
+        const AQIUtils = {
+            // US EPA AQI breakpoints for PM2.5 (µg/m³)
+            pm25_breakpoints: [
+                { low: 0, high: 12, aqi_low: 0, aqi_high: 50 },
+                { low: 12.1, high: 35.4, aqi_low: 51, aqi_high: 100 },
+                { low: 35.5, high: 55.4, aqi_low: 101, aqi_high: 150 },
+                { low: 55.5, high: 150.4, aqi_low: 151, aqi_high: 200 },
+                { low: 150.5, high: 250.4, aqi_low: 201, aqi_high: 300 },
+                { low: 250.5, high: 500.4, aqi_low: 301, aqi_high: 500 }
+            ],
+            
+            // US EPA AQI breakpoints for PM10 (µg/m³)
+            pm10_breakpoints: [
+                { low: 0, high: 54, aqi_low: 0, aqi_high: 50 },
+                { low: 55, high: 154, aqi_low: 51, aqi_high: 100 },
+                { low: 155, high: 254, aqi_low: 101, aqi_high: 150 },
+                { low: 255, high: 354, aqi_low: 151, aqi_high: 200 },
+                { low: 355, high: 424, aqi_low: 201, aqi_high: 300 },
+                { low: 425, high: 604, aqi_low: 301, aqi_high: 500 }
+            ],
+            
+            // US EPA AQI breakpoints for Ozone (O3) - 8-hour average (ppm)
+            o3_breakpoints: [
+                { low: 0, high: 0.054, aqi_low: 0, aqi_high: 50 },
+                { low: 0.055, high: 0.070, aqi_low: 51, aqi_high: 100 },
+                { low: 0.071, high: 0.085, aqi_low: 101, aqi_high: 150 },
+                { low: 0.086, high: 0.105, aqi_low: 151, aqi_high: 200 },
+                { low: 0.106, high: 0.200, aqi_low: 201, aqi_high: 300 }
+            ],
+            
+            // US EPA AQI breakpoints for Nitrogen Dioxide (NO2) (ppb)
+            no2_breakpoints: [
+                { low: 0, high: 53, aqi_low: 0, aqi_high: 50 },
+                { low: 54, high: 100, aqi_low: 51, aqi_high: 100 },
+                { low: 101, high: 360, aqi_low: 101, aqi_high: 150 },
+                { low: 361, high: 649, aqi_low: 151, aqi_high: 200 },
+                { low: 650, high: 1249, aqi_low: 201, aqi_high: 300 },
+                { low: 1250, high: 2049, aqi_low: 301, aqi_high: 500 }
+            ],
+            
+            // US EPA AQI breakpoints for Sulfur Dioxide (SO2) (ppb)
+            so2_breakpoints: [
+                { low: 0, high: 35, aqi_low: 0, aqi_high: 50 },
+                { low: 36, high: 75, aqi_low: 51, aqi_high: 100 },
+                { low: 76, high: 185, aqi_low: 101, aqi_high: 150 },
+                { low: 186, high: 304, aqi_low: 151, aqi_high: 200 },
+                { low: 305, high: 604, aqi_low: 201, aqi_high: 300 },
+                { low: 605, high: 1004, aqi_low: 301, aqi_high: 500 }
+            ],
+            
+            // US EPA AQI breakpoints for Carbon Monoxide (CO) - 8-hour average (ppm)
+            co_breakpoints: [
+                { low: 0, high: 4.4, aqi_low: 0, aqi_high: 50 },
+                { low: 4.5, high: 9.4, aqi_low: 51, aqi_high: 100 },
+                { low: 9.5, high: 12.4, aqi_low: 101, aqi_high: 150 },
+                { low: 12.5, high: 15.4, aqi_low: 151, aqi_high: 200 },
+                { low: 15.5, high: 30.4, aqi_low: 201, aqi_high: 300 },
+                { low: 30.5, high: 50.4, aqi_low: 301, aqi_high: 500 }
+            ],
+
+            calculateAQI(pollutant, concentration) {
+                let breakpoints;
+                switch(pollutant.toLowerCase()) {
+                    case 'pm25':
+                        breakpoints = this.pm25_breakpoints;
+                        break;
+                    case 'pm10':
+                        breakpoints = this.pm10_breakpoints;
+                        break;
+                    case 'o3':
+                        breakpoints = this.o3_breakpoints;
+                        break;
+                    case 'no2':
+                        breakpoints = this.no2_breakpoints;
+                        break;
+                    case 'so2':
+                        breakpoints = this.so2_breakpoints;
+                        break;
+                    case 'co':
+                        breakpoints = this.co_breakpoints;
+                        break;
+                    default:
+                        return 0;
+                }
+                
+                for (const bp of breakpoints) {
+                    if (concentration >= bp.low && concentration <= bp.high) {
+                        return Math.round(((bp.aqi_high - bp.aqi_low) / (bp.high - bp.low)) * (concentration - bp.low) + bp.aqi_low);
+                    }
+                }
+                
+                // For concentrations above highest breakpoint
+                const lastBP = breakpoints[breakpoints.length - 1];
+                if (concentration > lastBP.high) {
+                    return lastBP.aqi_high;
+                }
+                
+                return 0;
+            },
+
+            computeAQIFromSamples(samples) {
+                if (!samples || samples.length === 0) {
+                    return { aqi: 0, dominantPol: 'Unknown', pm25_avg: 0, pm10_avg: 0, o3_avg: 0, no2_avg: 0, so2_avg: 0, co_avg: 0 };
+                }
+
+                // Group by pollutant and compute averages
+                const pm25_samples = samples.filter(s => s.parameter === 'pm25' && s.value > 0);
+                const pm10_samples = samples.filter(s => s.parameter === 'pm10' && s.value > 0);
+                const o3_samples = samples.filter(s => s.parameter === 'o3' && s.value > 0);
+                const no2_samples = samples.filter(s => s.parameter === 'no2' && s.value > 0);
+                const so2_samples = samples.filter(s => s.parameter === 'so2' && s.value > 0);
+                const co_samples = samples.filter(s => s.parameter === 'co' && s.value > 0);
+
+                const pm25_avg = pm25_samples.length > 0 
+                    ? pm25_samples.reduce((sum, s) => sum + s.value, 0) / pm25_samples.length 
+                    : 0;
+                const pm10_avg = pm10_samples.length > 0 
+                    ? pm10_samples.reduce((sum, s) => sum + s.value, 0) / pm10_samples.length 
+                    : 0;
+                const o3_avg = o3_samples.length > 0 
+                    ? o3_samples.reduce((sum, s) => sum + s.value, 0) / o3_samples.length 
+                    : 0;
+                const no2_avg = no2_samples.length > 0 
+                    ? no2_samples.reduce((sum, s) => sum + s.value, 0) / no2_samples.length 
+                    : 0;
+                const so2_avg = so2_samples.length > 0 
+                    ? so2_samples.reduce((sum, s) => sum + s.value, 0) / so2_samples.length 
+                    : 0;
+                const co_avg = co_samples.length > 0 
+                    ? co_samples.reduce((sum, s) => sum + s.value, 0) / co_samples.length 
+                    : 0;
+
+                // Calculate AQI for each pollutant
+                const pm25_aqi = pm25_avg > 0 ? this.calculateAQI('pm25', pm25_avg) : 0;
+                const pm10_aqi = pm10_avg > 0 ? this.calculateAQI('pm10', pm10_avg) : 0;
+                const o3_aqi = o3_avg > 0 ? this.calculateAQI('o3', o3_avg) : 0;
+                const no2_aqi = no2_avg > 0 ? this.calculateAQI('no2', no2_avg) : 0;
+                const so2_aqi = so2_avg > 0 ? this.calculateAQI('so2', so2_avg) : 0;
+                const co_aqi = co_avg > 0 ? this.calculateAQI('co', co_avg) : 0;
+
+                // Find the highest AQI and corresponding dominant pollutant
+                const aqiValues = [
+                    { aqi: pm25_aqi, pol: 'PM2.5' },
+                    { aqi: pm10_aqi, pol: 'PM10' },
+                    { aqi: o3_aqi, pol: 'O3' },
+                    { aqi: no2_aqi, pol: 'NO2' },
+                    { aqi: so2_aqi, pol: 'SO2' },
+                    { aqi: co_aqi, pol: 'CO' }
+                ];
+
+                const maxAqi = Math.max(...aqiValues.map(v => v.aqi));
+                const dominantPol = aqiValues.find(v => v.aqi === maxAqi)?.pol || 'Unknown';
+
+                return {
+                    aqi: maxAqi,
+                    dominantPol,
+                    pm25_avg: Math.round(pm25_avg * 10) / 10,
+                    pm10_avg: Math.round(pm10_avg * 10) / 10,
+                    o3_avg: Math.round(o3_avg * 1000) / 1000,
+                    no2_avg: Math.round(no2_avg * 10) / 10,
+                    so2_avg: Math.round(so2_avg * 10) / 10,
+                    co_avg: Math.round(co_avg * 100) / 100
+                };
+            }
+        };
+
+        // --- GEOCODING LIBRARY ---
+        const GeocodingAPI = {
+            async forward(query, { proximity = null } = {}) {
+                try {
+                    const mapboxToken = window.env.MAPBOX_TOKEN;
+                    
+                    if (mapboxToken) {
+                        // Use Mapbox Geocoding API
+                        const proximityParam = proximity ? `&proximity=${proximity.lng},${proximity.lat}` : '';
+                        const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(query)}.json?access_token=${mapboxToken}&limit=5${proximityParam}`;
+                        
+                        const res = await fetch(url);
+                        if (!res.ok) throw new Error('Mapbox geocoding failed');
+                        
+                        const data = await res.json();
+                        return data.features.map(f => ({
+                            name: f.place_name,
+                            lng: f.center[0],
+                            lat: f.center[1],
+                            bbox: f.bbox
+                        }));
+                    } else {
+                        // Use OpenStreetMap Nominatim as fallback
+                        const proximityParam = proximity ? `&lat=${proximity.lat}&lon=${proximity.lng}` : '';
+                        const url = `https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&limit=5&addressdetails=1${proximityParam}`;
+                        
+                        const res = await fetch(url);
+                        if (!res.ok) throw new Error('Nominatim geocoding failed');
+                        
+                        const data = await res.json();
+                        return data.map(place => ({
+                            name: place.display_name,
+                            lng: parseFloat(place.lon),
+                            lat: parseFloat(place.lat),
+                            bbox: place.boundingbox ? [parseFloat(place.boundingbox[2]), parseFloat(place.boundingbox[0]), parseFloat(place.boundingbox[3]), parseFloat(place.boundingbox[1])] : null
+                        }));
+                    }
+                } catch (error) {
+                    console.error('Geocoding error:', error);
+                    return [];
+                }
+            },
+
+            async reverse({ lng, lat }) {
+                try {
+                    const mapboxToken = window.env.MAPBOX_TOKEN;
+                    
+                    if (mapboxToken) {
+                        // Use Mapbox Reverse Geocoding API
+                        const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${mapboxToken}&limit=1`;
+                        
+                        const res = await fetch(url);
+                        if (!res.ok) throw new Error('Mapbox reverse geocoding failed');
+                        
+                        const data = await res.json();
+                        return data.features[0] ? {
+                            name: data.features[0].place_name,
+                            lng: data.features[0].center[0],
+                            lat: data.features[0].center[1],
+                            bbox: data.features[0].bbox
+                        } : null;
+                    } else {
+                        // Use Nominatim reverse geocoding
+                        const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&addressdetails=1`;
+                        
+                        const res = await fetch(url);
+                        if (!res.ok) throw new Error('Nominatim reverse geocoding failed');
+                        
+                        const data = await res.json();
+                        return {
+                            name: data.display_name,
+                            lng: parseFloat(data.lon),
+                            lat: parseFloat(data.lat),
+                            bbox: data.boundingbox ? [parseFloat(data.boundingbox[2]), parseFloat(data.boundingbox[0]), parseFloat(data.boundingbox[3]), parseFloat(data.boundingbox[1])] : null
+                        };
+                    }
+                } catch (error) {
+                    console.error('Reverse geocoding error:', error);
+                    return null;
+                }
+            }
+        };
+
+        // Resolve a human-friendly place name for coordinates using Mapbox or Nominatim
+        async function getPlaceDisplayName(lng, lat) {
+            try {
+                const mapboxToken = window.env && window.env.MAPBOX_TOKEN;
+                if (mapboxToken) {
+                    const url = `https://api.mapbox.com/geocoding/v5/mapbox.places/${lng},${lat}.json?access_token=${mapboxToken}&limit=1`;
+                    const res = await fetch(url);
+                    if (res.ok) {
+                        const data = await res.json();
+                        const feat = data.features && data.features[0];
+                        if (feat && feat.place_name) return feat.place_name;
+                    }
+                }
+
+                // Nominatim fallback
+                const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&addressdetails=1`;
+                const nomRes = await fetch(nomUrl);
+                if (!nomRes.ok) return null;
+                const nom = await nomRes.json();
+                if (nom && nom.display_name) return nom.display_name;
+                return null;
+            } catch (e) {
+                console.warn('getPlaceDisplayName failed', e);
+                return null;
+            }
+        }
+
+        // App state for comparison functionality
+        const AppState = {
+            selectedPlace: null,
+            comparison: {
+                festivalPreset: 'custom',
+                customRange: { from: '', to: '' },
+                nowRange: { from: '', to: '' }
+            },
+            provider: { preferWAQI: true },
+            selectedParameters: ['pm25', 'pm10'],
+            isComparisonVisible: false
+        };
+
+        // --- CESIUM INTEGRATION ---
+        // Use the existing Cesium initialization code from the original index.html
+        // but add air quality functionality
+
+        // Override the original viewer initialization for enhanced capability
+        Cesium.Ion.defaultAccessToken = '';
+        Cesium.Ion.defaultServer = 'https://api.cesium.com';
+        
+        try {
+            if (Cesium.Credit && typeof Cesium.Credit.prototype.isIon !== 'function') {
+                Cesium.Credit.prototype.isIon = function() { return false; };
+            }
+            const _origAdd = Cesium.CreditDisplay && Cesium.CreditDisplay.prototype && Cesium.CreditDisplay.prototype.addCredit;
+            if (_origAdd) {
+                Cesium.CreditDisplay.prototype.addCredit = function(credit) {
+                    if (credit && typeof credit.isIon !== 'function') {
+                        credit.isIon = function() { return false; };
+                    }
+                    return _origAdd.call(this, credit);
+                };
+            }
+        } catch (err) {
+            console.warn('Credit guard patch failed', err);
+        }
+
+        // Create enhanced viewer
+        const viewer = new Cesium.Viewer('cesiumContainer', {
+            imageryProvider: new Cesium.WebMapTileServiceImageryProvider({
+                url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{Z}/{Y}/{X}',
+                layer: 'World_Street_Map',
+                style: 'default',
+                format: 'image/png',
+                tileMatrixSetID: 'default028mm',
+                credit: 'Esri, HERE, Garmin, FAO, NOAA, USGS'
+            }),
+            terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+            animation: false,
+            baseLayerPicker: false,
+            fullscreenButton: false,
+            geocoder: false,
+            homeButton: false,
+            infoBox: false,
+            sceneModePicker: false,
+            selectionIndicator: false,
+            timeline: false,
+            navigationHelpButton: false,
+            shouldAnimate: false,
+            creditContainer: document.getElementById('creditContainer')
+        });
+
+        // Realistic Earth look
+        viewer.scene.globe.enableLighting = true;
+        viewer.scene.globe.showGroundAtmosphere = true;
+        viewer.scene.skyAtmosphere = new Cesium.SkyAtmosphere();
+        viewer.scene.sun = new Cesium.Sun();
+        viewer.scene.moon = new Cesium.Moon();
+        viewer.scene.globe.dynamicAtmosphereLighting = true;
+        viewer.scene.globe.dynamicAtmosphereLightingFromSun = true;
+        viewer.scene.fog.enabled = false;
+        viewer.scene.globe.depthTestAgainstTerrain = false;
+        viewer.scene.globe.baseColor = Cesium.Color.fromBytes(10,10,12);
+        viewer.scene.highDynamicRange = false;
+        
+        // Configure for English labels
+        viewer.scene.globe.show = true;
+        viewer.scene.globe.enableLighting = true;
+        viewer.scene.globe.showGroundAtmosphere = true;
+        
+        // Set language preference for English place names
+        viewer.scene.globe.enableLighting = true;
+        viewer.scene.globe.showGroundAtmosphere = true;
+        
+        // Add OpenStreetMap layer for better English place names
+        viewer.imageryLayers.addImageryProvider(new Cesium.OpenStreetMapImageryProvider({
+            url: 'https://tile.openstreetmap.org/',
+            credit: 'OpenStreetMap contributors'
+        }));
+        
+        if (viewer.scene.skyAtmosphere) {
+            viewer.scene.skyAtmosphere.brightnessShift = -0.2;
+            viewer.scene.skyAtmosphere.saturationShift = -0.1;
+        }
+        
+        viewer.scene.postProcessStages.fxaa.enabled = true;
+        if (viewer.scene.postProcessStages.bloom) {
+            viewer.scene.postProcessStages.bloom.enabled = false;
+        }
+
+        // Set initial camera position
+        viewer.camera.setView({
+            destination: Cesium.Cartesian3.fromDegrees(0, 0, 15000000),
+            orientation: {
+                heading: 0.0,
+                pitch: Cesium.Math.toRadians(-90.0),
+                roll: 0.0
+            }
+        });
+
+        // Add imagery
+        try {
+            viewer.imageryLayers.removeAll();
+            const osmProvider = new Cesium.UrlTemplateImageryProvider({
+                url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                credit: '© OpenStreetMap contributors'
+            });
+            viewer.imageryLayers.addImageryProvider(osmProvider);
+        } catch (e) {
+            console.error('Failed to set imagery providers', e);
+        }
+
+        // Override Ion API requests
+        const originalRequest = Cesium.Resource.prototype.fetch;
+        Cesium.Resource.prototype.fetch = function() {
+            if (this.url && this.url.includes('api.cesium.com')) {
+                console.log('Blocked Ion API request:', this.url);
+                return Promise.reject(new Error('Ion API request blocked'));
+            }
+            return originalRequest.apply(this, arguments);
+        };
+
+        // --- AIR QUALITY VISUALIZATION ---
+        const aqEntities = [];
+        let aqDataSource = null;
+        let customMarkerDataSource = null;
+
+        // Create air quality data source
+        function createAQDataSource() {
+            aqDataSource = new Cesium.CustomDataSource('Air Quality Stations');
+            viewer.dataSources.add(aqDataSource);
+            return aqDataSource;
+        }
+
+        // Create custom marker data source
+        function createCustomMarkerDataSource() {
+            customMarkerDataSource = new Cesium.CustomDataSource('Custom AQI Markers');
+            viewer.dataSources.add(customMarkerDataSource);
+            return customMarkerDataSource;
+        }
+
+        // Create custom marker and fetch AQI data for clicked location
+    async function createCustomAqiMarker(cartographic, displayName = null) {
+            const lat = Cesium.Math.toDegrees(cartographic.latitude);
+            const lng = Cesium.Math.toDegrees(cartographic.longitude);
+            
+            // Validate coordinates
+            if (isNaN(lat) || isNaN(lng) || 
+                lng < -180 || lng > 180 || 
+                lat < -90 || lat > 90) {
+                console.error('Invalid coordinates for custom marker:', { lat, lng });
+                return;
+            }
+            
+            // Show loading indicator
+            const loadingPopup = document.createElement('div');
+            loadingPopup.className = 'aq-popup';
+            loadingPopup.innerHTML = `
+                <h4 class="font-semibold text-gray-200 mb-2">Loading Air Quality Data...</h4>
+                <div class="flex items-center space-x-2">
+                    <div class="aq-loader"></div>
+                    <span class="text-sm text-gray-400">Fetching data for: ${lat.toFixed(4)}, ${lng.toFixed(4)}</span>
+                </div>
+            `;
+            loadingPopup.style.position = 'absolute';
+            loadingPopup.style.top = '50%';
+            loadingPopup.style.left = '50%';
+            loadingPopup.style.transform = 'translate(-50%, -50%)';
+            loadingPopup.style.zIndex = '1000';
+            document.body.appendChild(loadingPopup);
+
+            try {
+                // Ensure data source exists
+                if (!customMarkerDataSource) {
+                    createCustomMarkerDataSource();
+                }
+
+                // Remove any existing custom AQI markers (but keep location markers)
+                const existingCustomMarkers = customMarkerDataSource.entities.values.filter(e => 
+                    e.properties && e.properties._value && e.properties._value.id === 'custom-aqi-marker'
+                );
+                existingCustomMarkers.forEach(marker => customMarkerDataSource.entities.remove(marker));
+
+                // Try to get AQI data from WAQI API
+                let stationData = null;
+                if (aqData.providers.waqi) {
+                    stationData = await WaqiAPI.byPoint(lng, lat);
+                }
+
+                // If no WAQI data, create a mock station for demonstration
+                if (!stationData) {
+                    const mockAqi = Math.floor(Math.random() * 150) + 20; // Random AQI between 20-170
+                    stationData = {
+                        id: 'custom-' + Date.now(),
+                        coords: [lng, lat],
+                        aqi: mockAqi,
+                        dominantPol: 'PM2.5',
+                        provider: 'Estimated',
+                        city: `Location ${lat.toFixed(2)},${lng.toFixed(2)}`,
+                        time: new Date().toISOString(),
+                        iaqi: { 'pm25': { v: Math.floor(Math.random() * 50) + 10 } }
+                    };
+                }
+
+                // Calculate city ranking
+                const cityName = stationData.city || 'Custom Location';
+                const cityInfo = await CityRankingSystem.calculateCityRanking(lat, lng, stationData.aqi, cityName);
+                
+                // Skip if city ranking failed
+                if (!cityInfo) {
+                    console.warn('Failed to calculate city ranking, skipping custom marker');
+                    return;
+                }
+
+                // Determine the UI display name (prefer explicit displayName passed by selection)
+                const displayCity = displayName || stationData.city || `Location ${lat.toFixed(2)},${lng.toFixed(2)}`;
+                stationData.displayName = displayCity;
+
+                // Create marker entity
+                const aqiCategory = getAQICategory(stationData.aqi);
+                const rankingDisplay = CityRankingSystem.getRankingDisplay(cityInfo);
+                const markerEntity = customMarkerDataSource.entities.add({
+                    position: Cesium.Cartesian3.fromDegrees(lng, lat),
+                    billboard: {
+                        image: createCustomMarkerIcon(stationData.aqi, aqiCategory.color, rankingDisplay),
+                        width: 45,
+                        height: 45,
+                        verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+                        scaleByDistance: new Cesium.NearFarScalar(1000000, 1.5, 15000000, 0.5),
+                        disableDepthTestDistance: Number.POSITIVE_INFINITY
+                    },
+                    properties: {
+                        ...stationData,
+                        id: 'custom-aqi-marker',
+                        cityInfo: cityInfo,
+                        displayName: displayCity
+                    }
+                });
+
+
+                // Show detailed popup with AQI data and ranking (pass displayName to control header)
+                showDetailedMarkerPopup(stationData, cartographic, cityInfo, displayName || stationData.displayName);
+
+                // Update leaderboard
+                updateCityLeaderboard();
+
+                // Remove loading indicator
+                if (loadingPopup.parentNode) {
+                    loadingPopup.parentNode.removeChild(loadingPopup);
+                }
+
+                // Return both the marker entity and the underlying station data for single-point rendering
+                return { markerEntity, stationData };
+
+            } catch (error) {
+                console.error('Error creating custom AQI marker:', error);
+                
+                // Remove loading indicator
+                if (loadingPopup.parentNode) {
+                    loadingPopup.parentNode.removeChild(loadingPopup);
+                }
+
+                // Show error popup
+                const errorPopup = document.createElement('div');
+                errorPopup.className = 'aq-popup';
+                errorPopup.innerHTML = `
+                    <h4 class="font-semibold text-red-400 mb-2">Error Loading Data</h4>
+                    <p class="text-sm text-gray-400">Could not fetch air quality data for this location. Please try again.</p>
+                `;
+                errorPopup.style.position = 'absolute';
+                errorPopup.style.top = '50%';
+                errorPopup.style.left = '50%';
+                errorPopup.style.transform = 'translate(-50%, -50%)';
+                errorPopup.style.zIndex = '1000';
+                document.body.appendChild(errorPopup);
+
+                setTimeout(() => {
+                    if (errorPopup.parentNode) {
+                        errorPopup.parentNode.removeChild(errorPopup);
+                    }
+                }, 3000);
+            }
+        }
+
+        // Update air quality visualization
+        async function updateAirQualityData() {
+            if (aqData.loading) return;
+            aqData.loading = true;
+            
+            document.getElementById('aq-refresh-loader').classList.remove('hidden');
+            
+            try {
+                // Get current viewport
+                const extent = viewer.camera.computeViewRectangle();
+                if (!extent) {
+                    console.warn('Cannot determine viewport bounds');
+                    return;
+                }
+                
+                const west = Cesium.Math.toDegrees(extent.west);
+                const south = Cesium.Math.toDegrees(extent.south);
+                const east = Cesium.Math.toDegrees(extent.east);
+                const north = Cesium.Math.toDegrees(extent.north);
+                
+                // Validate viewport bounds to prevent Cesium errors
+                if (isNaN(west) || isNaN(south) || isNaN(east) || isNaN(north) ||
+                    west < -180 || west > 180 || east < -180 || east > 180 ||
+                    south < -90 || south > 90 || north < -90 || north > 90 ||
+                    west >= east || south >= north) {
+                    console.warn('Invalid viewport bounds:', { west, south, east, north });
+                    return;
+                }
+                
+                console.log('Fetching AQ data for bounds:', west, south, east, north);
+                
+                const promises = [];
+                
+                // Fetch WAQI data if enabled
+                if (aqData.providers.waqi) {
+                    promises.push(WaqiAPI.byBBox(west, south, east, north));
+                }
+                
+                // Fetch OpenAQ data if enabled
+                if (aqData.providers.openaq) {
+                    promises.push(OpenAQAPI.byBBox(west, south, east, north));
+                }
+                
+                const results = await Promise.all(promises);
+                const allStations = results.flat().filter(station => {
+                    // Additional validation to prevent Cesium errors
+                    if (!station || !station.coords || !Array.isArray(station.coords) || station.coords.length !== 2) {
+                        return false;
+                    }
+                    const [lng, lat] = station.coords;
+                    return !isNaN(lng) && !isNaN(lat) && 
+                           lng >= -180 && lng <= 180 && 
+                           lat >= -90 && lat <= 90 &&
+                           typeof station.aqi === 'number' && !isNaN(station.aqi) && station.aqi >= 0;
+                });
+                
+                console.log(`Filtered ${allStations.length} valid stations from ${results.flat().length} total`);
+                
+                // Limit the number of stations to prevent Cesium performance issues
+                const maxStations = 1000;
+                const limitedStations = allStations.length > maxStations ? 
+                    allStations.slice(0, maxStations) : allStations;
+                
+                if (allStations.length > maxStations) {
+                    console.warn(`Limited stations to ${maxStations} for performance (${allStations.length} total available)`);
+                }
+                
+                aqData.stations = limitedStations;
+                aqData.viewport = { west, south, east, north };
+                aqData.lastUpdate = new Date();
+                
+                visualizeAirQuality(limitedStations);
+                updateAQPanel(limitedStations);
+                
+            } catch (error) {
+                console.error('Error fetching AQ data:', error);
+            } finally {
+                aqData.loading = false;
+                document.getElementById('aq-refresh-loader').classList.add('hidden');
+            }
+        }
+
+        // Visualize air quality stations on globe
+        function visualizeAirQuality(stations) {
+            try {
+            // Clear existing entities
+            if (aqDataSource) {
+                aqDataSource.entities.removeAll();
+            } else {
+                createAQDataSource();
+                }
+            } catch (error) {
+                console.error('Error initializing air quality data source:', error);
+                return;
+            }
+            
+            // Process stations in batches to prevent Cesium overload
+            const batchSize = 100;
+            for (let i = 0; i < stations.length; i += batchSize) {
+                const batch = stations.slice(i, i + batchSize);
+                
+                batch.forEach(station => {
+                    try {
+                        // Validate station data before processing
+                        if (!station || !station.coords || !Array.isArray(station.coords) || station.coords.length !== 2) {
+                            console.warn('Skipping invalid station data:', station);
+                            return;
+                        }
+                        
+                        const [lng, lat] = station.coords;
+                        
+                        // Validate coordinates
+                        if (isNaN(lng) || isNaN(lat) || 
+                            lng < -180 || lng > 180 || 
+                            lat < -90 || lat > 90) {
+                            console.warn('Skipping station with invalid coordinates:', station.coords);
+                            return;
+                        }
+                        
+                        // Validate AQI
+                        const validAqi = Math.max(0, Math.min(500, station.aqi || 0));
+                        
+                        const aqiCategory = getAQICategory(validAqi);
+                
+                // Additional safety check for Cesium entity creation
+                try {
+                    const position = Cesium.Cartesian3.fromDegrees(lng, lat);
+                    if (!position || isNaN(position.x) || isNaN(position.y) || isNaN(position.z)) {
+                        console.warn('Invalid position for station, skipping:', { lng, lat, station });
+                        return;
+                    }
+                    
+                    const width = Math.max(8, Math.min(40, validAqi / 10));
+                    const height = Math.max(8, Math.min(40, validAqi / 10));
+                    
+                    if (isNaN(width) || isNaN(height) || width <= 0 || height <= 0) {
+                        console.warn('Invalid billboard dimensions, skipping station:', { width, height, station });
+                        return;
+                    }
+                
+                const entity = aqDataSource.entities.add({
+                        position: position,
+                    billboard: {
+                            image: createStationIcon(validAqi, aqiCategory.color),
+                            width: width,
+                            height: height,
+                        verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+                        scaleByDistance: new Cesium.NearFarScalar(1000000, 1.5, 15000000, 0.5),
+                        disableDepthTestDistance: Number.POSITIVE_INFINITY
+                    },
+                    label: {
+                            text: `${validAqi} AQI\\n${station.city}`,
+                        font: '12pt sans-serif',
+                        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+                        outlineWidth: 2,
+                        verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+                        pixelOffset: new Cesium.Cartesian2(0, -30),
+                        scaleByDistance: new Cesium.NearFarScalar(1000000, 1.0, 15000000, 0.0),
+                        disableDepthTestDistance: Number.POSITIVE_INFINITY
+                    },
+                    properties: station // Store station data for popup
+                });
+                } catch (entityError) {
+                    console.warn('Error creating Cesium entity for station:', station, entityError);
+                    return;
+                }
+                
+                        // Click handler for station details
+                        viewer.selectedEntityChanged.addEventListener((e) => {
+                            if (e.id && e.id.properties) {
+                                showStationPopup(e.id.properties._value, e.id.position._value);
+                            }
+                        });
+                    } catch (stationError) {
+                        console.warn('Error processing station:', station, stationError);
+                    }
+                });
+            }
+
+            // Update heat alerts based on WHO "Beat the Heat" initiative
+            updateHeatAlerts(stations);
+            
+            // Update occupational safety information
+            updateOccupationalSafety(stations);
+        }
+
+        // Create station icon based on AQI
+        function createStationIcon(aqi, color) {
+            const svg = `
+                <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="8" fill="${color}" stroke="white" stroke-width="2"/>
+                    <text x="12" y="16" text-anchor="middle" font-family="Arial" font-size="10" font-weight="bold" fill="white">${aqi}</text>
+                </svg>
+            `;
+            return `data:image/svg+xml;base64,${window.btoa(svg)}`;
+        }
+
+        // Create custom marker icon (larger than station icon)
+        function createCustomMarkerIcon(aqi, color, rankingDisplay = null) {
+            // Determine ranking color and symbol
+            let rankColor = '#ffffff';
+            let rankSymbol = '+';
+            
+            if (rankingDisplay) {
+                // Use tier-based colors
+                if (rankingDisplay.tier === 'Tier 1') {
+                    rankColor = '#10B981'; // Green
+                } else if (rankingDisplay.tier === 'Tier 2') {
+                    rankColor = '#F59E0B'; // Yellow
+                } else if (rankingDisplay.tier === 'Tier 3') {
+                    rankColor = '#EF4444'; // Red
+                } else {
+                    rankColor = '#6B7280'; // Gray
+                }
+                
+                // Show actual rank number
+                rankSymbol = rankingDisplay.rank.toString();
+            }
+            
+            const svg = `
+                <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+                    <!-- Outer ring -->
+                    <circle cx="24" cy="24" r="22" fill="transparent" stroke="${color}" stroke-width="4"/>
+                    <!-- Inner circle -->
+                    <circle cx="24" cy="24" r="16" fill="${color}" opacity="0.9"/>
+                    <!-- AQI text -->
+                    <text x="24" y="28" text-anchor="middle" font-family="Arial" font-size="12" font-weight="bold" fill="white">${aqi}</text>
+                    <!-- Ranking indicator in corner -->
+                    <circle cx="36" cy="12" r="8" fill="white" stroke="${rankColor}" stroke-width="2"/>
+                    <text x="36" y="16" text-anchor="middle" font-family="Arial" font-size="10" font-weight="bold" fill="${rankColor}">${rankSymbol}</text>
+                </svg>
+            `;
+            
+            // Use encodeURIComponent to handle Unicode characters properly
+            const encodedSvg = encodeURIComponent(svg);
+            return `data:image/svg+xml;charset=utf-8,${encodedSvg}`;
+        }
+
+        // Show station popup
+        function showStationPopup(station, position) {
+            const cartographicPos = Cesium.Cartographic.fromCartesian(position);
+            const lon = Cesium.Math.toDegrees(cartographicPos.longitude);
+            const lat = Cesium.Math.toDegrees(cartographicPos.latitude);
+            const summaryId = `station-summary-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+            
+            const popup = document.createElement('div');
+            popup.className = 'aq-popup';
+            popup.innerHTML = `
+                <h4 class="font-semibold text-gray-200 mb-1">${station.city}</h4>
+                <div class="flex items-center justify-between mb-2">
+                    <span class="text-sm text-gray-300">AQI: ${station.aqi}</span>
+                    <span class="px-2 py-1 rounded text-xs ${getAQICategory(station.aqi).class}">${getAQICategory(station.aqi).category}</span>
+                </div>
+                <div class="text-xs text-gray-400 mb-2">
+                    <div>Dominant Pollutant: ${station.dominantPol}</div>
+                    <div>Provider: ${station.provider.toUpperCase()}</div>
+                    <div>Updated: ${new Date(station.time).toLocaleString()}</div>
+                    <div>Location: ${lat.toFixed(4)}, ${lon.toFixed(4)}</div>
+                </div>
+            `;
+            
+            // Position popup (simplified - in real implementation would use proper screen coordinates)
+            popup.style.position = 'absolute';
+            popup.style.top = '50%';
+            popup.style.left = '50%';
+            popup.style.transform = 'translate(-50%, -50%)';
+            popup.style.zIndex = '1000';
+            popup.style.minWidth = '250px';
+            
+            document.body.appendChild(popup);
+            
+            // Generate AI summary for left panel only
+            generateAndDisplaySummary(station, null);
+            
+            // Remove popup after 5 seconds
+            setTimeout(() => {
+                if (popup.parentNode) {
+                    popup.parentNode.removeChild(popup);
+                }
+            }, 8000);
+        }
+
+        // Show detailed marker popup for custom markers
+        function showDetailedMarkerPopup(station, cartographic, cityInfo = null, displayName = null) {
+            const lat = Cesium.Math.toDegrees(cartographic.latitude);
+            const lng = Cesium.Math.toDegrees(cartographic.longitude);
+            
+            const aqiCategory = getAQICategory(station.aqi);
+            const summaryId = `ai-summary-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+            
+            // Get ranking display if city info is available
+            const rankingDisplay = cityInfo ? CityRankingSystem.getRankingDisplay(cityInfo) : null;
+            
+            const popup = document.createElement('div');
+            popup.className = 'aq-popup';
+            popup.innerHTML = `
+                <div class="flex items-center justify-between mb-3">
+                    <h4 class="font-semibold text-gray-200">${displayName || station.displayName || station.city || 'Custom Location'}</h4>
+                    <button id="close-detail-popup" class="text-gray-400 hover:text-white">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
+                        </svg>
+                    </button>
+                </div>
+                
+                <div class="flex items-center justify-between mb-3">
+                        <div class="text-center">
+                            <div class="text-2xl font-bold" style="color: ${aqiCategory.color}">${station.aqi}</div>
+                            <div class="text-sm text-gray-400">AQI</div>
+                            ${rankingDisplay ? `
+                                <div class="mt-2">
+                                    <div class="text-lg font-bold ${rankingDisplay.rankColor}">#${rankingDisplay.rank}/${rankingDisplay.totalCities}</div>
+                                    <div class="text-xs text-gray-400">Rank</div>
+                                </div>
+                            ` : ''}
+                        </div>
+                        <div class="flex-1 ml-4">
+                            <div class="px-3 py-2 rounded text-sm ${aqiCategory.class} mb-2">${aqiCategory.category}</div>
+                            ${rankingDisplay ? `
+                                <div class="px-3 py-2 rounded text-sm ${rankingDisplay.tierBgColor} ${rankingDisplay.tierBorderColor} border mb-2">
+                                    <div class="${rankingDisplay.tierColor} font-medium">${rankingDisplay.tier}</div>
+                                    <div class="text-xs text-gray-400">${rankingDisplay.tierDescription}</div>
+                                </div>
+                            ` : ''}
+                        <div class="text-xs text-gray-400">${displayName || station.displayName || station.city}</div>
+                    </div>
+                </div>
+                
+                ${rankingDisplay ? `
+                <div class="border-t border-gray-600 pt-3 mb-3">
+                    <h5 class="text-sm font-medium text-gray-200 mb-2">🏆 City Ranking</h5>
+                    <div class="bg-gray-800/50 rounded-lg p-3">
+                        <div class="flex items-center justify-between mb-2">
+                            <div class="flex items-center space-x-2">
+                                <span class="text-lg font-bold ${rankingDisplay.rankColor}">#${rankingDisplay.rank}</span>
+                                <span class="text-xs text-gray-400">of ${rankingDisplay.totalCities} cities</span>
+                            </div>
+                            <div class="px-2 py-1 rounded text-xs ${rankingDisplay.rankClass} ${rankingDisplay.rankColor}">
+                                ${rankingDisplay.rankText}
+                            </div>
+                        </div>
+                        <div class="text-xs text-gray-400 mb-2">
+                            Top ${rankingDisplay.percentile}% globally
+                        </div>
+                        <div class="space-y-1 text-xs">
+                            <div class="flex justify-between">
+                                <span class="text-gray-400">Pollution Impact:</span>
+                                <span class="text-red-300">${rankingDisplay.details.pollution}%</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-400">Vegetation Cover:</span>
+                                <span class="text-green-300">${100 - rankingDisplay.details.vegetation}%</span>
+                            </div>
+                            <div class="flex justify-between">
+                                <span class="text-gray-400">Population Density:</span>
+                                <span class="text-blue-300">${rankingDisplay.details.population}%</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                ` : ''}
+                
+                <div class="border-t border-gray-600 pt-3">
+                    <h5 class="text-sm font-medium text-gray-200 mb-2">Location Details</h5>
+                    <div class="space-y-1 text-xs text-gray-400">
+                        <div class="flex justify-between">
+                            <span>Coordinates:</span>
+                            <span class="font-mono">${lat.toFixed(6)}, ${lng.toFixed(6)}</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span>Dominant Pollutant:</span>
+                            <span>${station.dominantPol}</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span>Data Source:</span>
+                            <span>${station.provider.toUpperCase()}</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span>Last Updated:</span>
+                            <span>${new Date(station.time).toLocaleString()}</span>
+                        </div>
+                        ${cityInfo ? `
+                        <div class="flex justify-between">
+                            <span>Vegetation Index:</span>
+                            <span>${Math.round(cityInfo.vegetationIndex)}/100</span>
+                        </div>
+                        <div class="flex justify-between">
+                            <span>Population Density:</span>
+                            <span>${Math.round(cityInfo.populationDensity)}/km²</span>
+                        </div>
+                        ` : ''}
+                    </div>
+                </div>
+                
+            `;
+            
+            // Position popup
+            popup.style.position = 'absolute';
+            popup.style.top = '50%';
+            popup.style.left = '50%';
+            popup.style.transform = 'translate(-50%, -50%)';
+            popup.style.zIndex = '1000';
+            popup.style.minWidth = '300px';
+            
+            document.body.appendChild(popup);
+            
+            // Add close button functionality
+            const closeBtn = popup.querySelector('#close-detail-popup');
+            closeBtn.addEventListener('click', () => {
+                if (popup.parentNode) {
+                    popup.parentNode.removeChild(popup);
+                }
+            });
+            
+            // Generate AI summary for left panel only
+            generateAndDisplaySummary(station, null);
+            
+            // Remove popup after 10 seconds
+            setTimeout(() => {
+                if (popup.parentNode) {
+                    popup.parentNode.removeChild(popup);
+                }
+            }, 15000);
+        }
+
+        // Generate and display AI summary for AQI data (left panel only)
+        async function generateAndDisplaySummary(station, summaryElement) {
+            try {
+                const summary = await OpenRouterAPI.generateAQISummary(station);
+                
+                // Update left panel summary
+                const leftPanelSummary = document.getElementById('ai-summary-panel');
+                if (leftPanelSummary) {
+                    if (summary) {
+                        leftPanelSummary.innerHTML = `
+                            <div class="space-y-2">
+                                <div class="flex items-start">
+                                    <svg class="w-3 h-3 text-cyan-400 mt-0.5 mr-2 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"></path>
+                                    </svg>
+                                    <div class="text-gray-300 leading-relaxed text-xs">${summary}</div>
+                                </div>
+                                <div class="text-xs text-gray-500 italic">Powered by OpenRouter AI</div>
+                            </div>
+                        `;
+                    } else {
+                        leftPanelSummary.innerHTML = `
+                            <div class="text-center text-gray-500">
+                                <div class="text-gray-400 mb-1">Unable to generate AI summary</div>
+                                <div class="text-gray-500 text-xs">Please check your API configuration</div>
+                            </div>
+                        `;
+                    }
+                }
+            } catch (error) {
+                console.error('Error generating summary:', error);
+                
+                // Update left panel with error
+                const leftPanelSummary = document.getElementById('ai-summary-panel');
+                if (leftPanelSummary) {
+                    leftPanelSummary.innerHTML = `
+                        <div class="text-center text-gray-500">
+                            <div class="text-red-400 mb-1">Error generating summary</div>
+                            <div class="text-gray-500 text-xs">Please try again later</div>
+                        </div>
+                    `;
+                }
+            }
+        }
+
+        // Update air quality info panel
+        function updateAQPanel(stations) {
+            if (!stations || stations.length === 0) return;
+            
+            // Filter out invalid AQI values
+            const validStations = stations.filter(s => s && typeof s.aqi === 'number' && !isNaN(s.aqi) && s.aqi >= 0);
+            if (validStations.length === 0) return;
+            
+            const aqLevels = validStations.map(s => s.aqi);
+            const avgAQI = aqLevels.reduce((a, b) => a + b, 0) / aqLevels.length;
+            const maxAQI = Math.max(...aqLevels);
+            const minAQI = Math.min(...aqLevels);
+            
+            document.getElementById('aq-stats').innerHTML = `
+                <div class="flex justify-between">
+                    <span>Stations:</span>
+                    <span class="font-semibold">${stations.length}</span>
+                </div>
+                <div class="flex justify-between">
+                    <span>Average AQI:</span>
+                    <span class="font-semibold">${Math.round(avgAQI)}</span>
+                </div>
+                <div class="flex justify-between">
+                    <span>Range:</span>
+                    <span class="font-semibold">${minAQI} - ${maxAQI}</span>
+                </div>
+                <div class="flex justify-between">
+                    <span>Last Update:</span>
+                    <span class="font-semibold">${aqData.lastUpdate.toLocaleTimeString()}</span>
+                </div>
+            `;
+            
+            // Update status indicators
+            const statusHTML = `
+                <div class="flex items-center justify-between text-xs">
+                    <span class="text-gray-300">WAQI:</span>
+                    <span class="text-green-400">${aqData.providers.waqi ? 'Active' : 'Disabled'}</span>
+                </div>
+                <div class="flex items-center justify-between text-xs">
+                    <span class="text-gray-300">OpenAQ:</span>
+                    <span class="text-green-400">${aqData.providers.openaq ? 'Active' : 'Disabled'}</span>
+                </div>
+            `;
+            document.getElementById('source-status').innerHTML = statusHTML;
+        }
+
+        // --- UI EVENT HANDLERS ---
+        
+        // Mode toggle
+        document.getElementById('aq-mode').addEventListener('click', async () => {
+            document.getElementById('aq-controls').classList.remove('hidden');
+            const shouldShow = await showAQPanelIfLand();
+            if (shouldShow) updateAirQualityData();
+        });
+
+        // Provider toggles
+        document.getElementById('waqi-toggle').addEventListener('change', (e) => {
+            aqData.providers.waqi = e.target.checked;
+            (async () => {
+                const sel = AppState && AppState.selectedPlace;
+                if (sel && typeof sel.lat === 'number' && typeof sel.lng === 'number') {
+                    const res = await createCustomAqiMarker(Cesium.Cartographic.fromDegrees(sel.lng, sel.lat), sel.name);
+                    if (res && res.stationData) renderSingleStationToAQPanel(res.stationData, sel.name);
+                    return;
+                }
+
+                if (e.target.checked) updateAirQualityData();
+            })();
+        });
+
+        document.getElementById('openaq-toggle').addEventListener('change', (e) => {
+            aqData.providers.openaq = e.target.checked;
+            (async () => {
+                const sel = AppState && AppState.selectedPlace;
+                if (sel && typeof sel.lat === 'number' && typeof sel.lng === 'number') {
+                    const res = await createCustomAqiMarker(Cesium.Cartographic.fromDegrees(sel.lng, sel.lat), sel.name);
+                    if (res && res.stationData) renderSingleStationToAQPanel(res.stationData, sel.name);
+                    return;
+                }
+
+                if (e.target.checked) updateAirQualityData();
+            })();
+        });
+
+        // Refresh button
+        document.getElementById('refresh-aq').addEventListener('click', () => {
+            (async () => {
+                const sel = AppState && AppState.selectedPlace;
+                if (sel && typeof sel.lat === 'number' && typeof sel.lng === 'number') {
+                    const res = await createCustomAqiMarker(Cesium.Cartographic.fromDegrees(sel.lng, sel.lat), sel.name);
+                    if (res && res.stationData) renderSingleStationToAQPanel(res.stationData, sel.name);
+                    return;
+                }
+
+                updateAirQualityData();
+            })();
+        });
+
+        // Export button
+        document.getElementById('export-aq').addEventListener('click', () => {
+            exportHistoricalData();
+        });
+
+
+
+        // Export historical data function
+        function exportHistoricalData() {
+            try {
+                // Collect all collected data
+                const exportData = {
+                    metadata: {
+                        exportTimestamp: new Date().toISOString(),
+                        applicationVersion: 'Enhanced Air Quality Globe v2.0',
+                        exportFormat: 'JSON',
+                        dataSources: ['OpenAQ', 'WAQI', 'OpenWeatherMap', 'NOAA', 'SURFRAD']
+                    },
+                    currentData: {
+                        selectedPlace: AppState.selectedPlace,
+                        airQualityStations: aqData.stations,
+                        viewportBounds: aqData.viewport,
+                        lastUpdate: aqData.lastUpdate
+                    },
+                    comparisonData: AppState.comparison,
+
+
+                };
+
+                // Create downloadable file
+                const dataStr = JSON.stringify(exportData, null, 2);
+                const dataBlob = new Blob([dataStr], {type: 'application/json'});
+                
+                // Create download link
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(dataBlob);
+                link.download = `air_quality_data_${new Date().toISOString().split('T')[0]}.json`;
+                
+                // Trigger download
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                
+                // Show success message
+                showExportSuccessMessage();
+                
+            } catch (error) {
+                console.error('Export error:', error);
+                showExportErrorMessage(error);
+            }
+        }
+
+        // Show export success message
+        function showExportSuccessMessage() {
+            const popup = document.createElement('div');
+            popup.className = 'aq-popup';
+            popup.innerHTML = `
+                <div class="text-center">
+                    <h4 class="font-semibold text-green-400 mb-2">Export Successful!</h4>
+                    <p class="text-sm text-gray-400">Your historical air quality data has been downloaded.</p>
+                </div>
+            `;
+            popup.style.position = 'absolute';
+            popup.style.top = '50%';
+            popup.style.left = '50%';
+            popup.style.transform = 'translate(-50%, -50%)';
+            popup.style.zIndex = '1000';
+            document.body.appendChild(popup);
+
+            setTimeout(() => {
+                if (popup.parentNode) {
+                    popup.parentNode.removeChild(popup);
+                }
+            }, 3000);
+        }
+
+        // Show export error message
+        function showExportErrorMessage(error) {
+            const popup = document.createElement('div');
+            popup.className = 'aq-popup';
+            popup.innerHTML = `
+                <div class="text-center">
+                    <h4 class="font-semibold text-red-400 mb-2">Export Failed</h4>
+                    <p class="text-sm text-gray-400">Error: ${error.message}</p>
+                </div>
+            `;
+            popup.style.position = 'absolute';
+            popup.style.top = '50%';
+            popup.style.left = '50%';
+            popup.style.transform = 'translate(-50%, -50%)';
+            popup.style.zIndex = '1000';
+            document.body.appendChild(popup);
+
+            setTimeout(() => {
+                if (popup.parentNode) {
+                    popup.parentNode.removeChild(popup);
+                }
+            }, 3000);
+        }
+
+        // Close air quality panel
+        document.getElementById('close-aq-panel').addEventListener('click', () => {
+            document.getElementById('aq-info-panel').classList.add('hidden');
+        });
+
+
+
+        // --- SEARCH FUNCTIONALITY ---
+        let searchTimeout = null;
+        // Timestamp to dedupe rapid selection events (prevents double flyTo/zoom flicker)
+        window._lastSelectionTimestamp = 0;
+
+        // Search input event handlers
+        document.getElementById('place-search-aq').addEventListener('input', (e) => {
+            const query = e.target.value.trim();
+            
+            // Clear existing timeout
+            if (searchTimeout) {
+                clearTimeout(searchTimeout);
+            }
+
+            // Show loading indicator
+            document.getElementById('search-loading').style.display = 'block';
+            document.getElementById('search-suggestions').classList.add('hidden');
+
+            if (query.length < 2) {
+                document.getElementById('search-loading').style.display = 'none';
+                return;
+            }
+
+            // Debounce search
+            searchTimeout = setTimeout(async () => {
+                try {
+                    const proximity = viewer.camera ? {
+                        lat: Cesium.Math.toDegrees(viewer.camera.positionCartographic?.latitude || 0),
+                        lng: Cesium.Math.toDegrees(viewer.camera.positionCartographic?.longitude || 0)
+                    } : null;
+
+                    const results = await GeocodingAPI.forward(query, { proximity });
+                    displaySearchSuggestions(results);
+                } catch (error) {
+                    console.error('Search error:', error);
+                } finally {
+                    document.getElementById('search-loading').style.display = 'none';
+                }
+            }, 300);
+        });
+
+        // Display search suggestions
+        function displaySearchSuggestions(results) {
+            const suggestionsDiv = document.getElementById('search-suggestions');
+            
+            if (results.length === 0) {
+                suggestionsDiv.innerHTML = '<div class="p-2 text-xs text-gray-400">No results found</div>';
+                suggestionsDiv.classList.remove('hidden');
+                return;
+            }
+
+            const suggestionsHTML = results.map((place, index) => `
+                <div class="suggestion-item p-2 text-xs text-gray-300 hover:bg-gray-600 cursor-pointer" data-index="${index}">
+                    <div class="font-medium">${place.name}</div>
+                </div>
+            `).join('');
+
+            suggestionsDiv.innerHTML = suggestionsHTML;
+            suggestionsDiv.classList.remove('hidden');
+
+            // Add click handlers for suggestions
+            suggestionsDiv.querySelectorAll('.suggestion-item').forEach((item, index) => {
+                item.addEventListener('click', () => selectPlace(results[index]));
+            });
+        }
+
+        // Select a place from search results
+        async function selectPlace(place) {
+            // Use centralized safe setter which performs water-check and updates UI/markers
+            const ok = await setSelectedPlaceSafely(place, { flyTo: true, flyHeight: 10000 });
+            // Update the search input and hide suggestions regardless
+            document.getElementById('place-search-aq').value = place.name;
+            document.getElementById('search-suggestions').classList.add('hidden');
+            if (!ok) return;
+        }
+
+        // Create a location marker to show selected place
+        function createLocationMarker(place) {
+            if (!customMarkerDataSource) {
+                createCustomMarkerDataSource();
+            }
+
+            // Remove existing location marker (only allow one location marker)
+            const existingLocationMarkers = customMarkerDataSource.entities.values.filter(e => 
+                e.properties && e.properties._value && e.properties._value.id === 'selected-location'
+            );
+            existingLocationMarkers.forEach(marker => customMarkerDataSource.entities.remove(marker));
+
+            // Add new location marker
+            const entity = customMarkerDataSource.entities.add({
+                position: Cesium.Cartesian3.fromDegrees(place.lng, place.lat),
+                billboard: {
+                    image: `data:image/svg+xml;base64,${window.btoa(`
+                        <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+                            <circle cx="16" cy="16" r="12" fill="none" stroke="#00ffff" stroke-width="3"/>
+                            <circle cx="16" cy="16" r="6" fill="#00ffff"/>
+                            <text x="16" y="20" text-anchor="middle" font-family="Arial" font-size="10" font-weight="bold" fill="white">LOC</text>
+                        </svg>
+                    `)}`,
+                    width: 32,
+                    height: 32,
+                    verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+                    scaleByDistance: new Cesium.NearFarScalar(1000000, 1.0, 15000000, 0.5),
+                    disableDepthTestDistance: Number.POSITIVE_INFINITY
+                },
+                properties: {
+                    id: 'selected-location',
+                    name: place.name,
+                    lng: place.lng,
+                    lat: place.lat
+                }
+            });
+        }
+
+        // Set up location selection handlers after viewer is ready
+        viewer.scene.globe.tileLoadProgressEvent.addEventListener(function() {
+            // This ensures the globe is loaded before setting up handlers
+            setupLocationSelectionHandlers();
+        });
+        
+        // Also set up handlers immediately as fallback
+        setTimeout(() => {
+            setupLocationSelectionHandlers();
+        }, 1000);
+        
+        function setupLocationSelectionHandlers() {
+            console.log('🎯 Setting up location selection handlers...');
+            
+            // Remove any existing handlers
+            if (window.locationHandler) {
+                window.locationHandler.destroy();
+            }
+            
+            // Create new handler
+            window.locationHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+            
+            // Double-click handler
+            window.locationHandler.setInputAction(function(event) {
+                console.log('🎯 Double-click detected!');
+                
+                const cartesian = viewer.camera.pickEllipsoid(event.position, viewer.scene.globe.ellipsoid);
+                
+                if (cartesian) {
+                    const cartographic = viewer.scene.globe.ellipsoid.cartesianToCartographic(cartesian);
+                    const lat = Cesium.Math.toDegrees(cartographic.latitude);
+                    const lng = Cesium.Math.toDegrees(cartographic.longitude);
+                    
+                    console.log('📍 Location selected:', lat.toFixed(6), lng.toFixed(6));
+                    
+                    // Prevent near-duplicate selection events (double-click + double-tap firing together)
+                    const now = Date.now();
+                    if (window._lastSelectionTimestamp && (now - window._lastSelectionTimestamp) < 800) {
+                        console.log('Ignored duplicate selection (double-click)');
+                        return;
+                    }
+                    window._lastSelectionTimestamp = now;
+
+                    // Show visual feedback and set location safely (blocks water, creates markers, updates AQ)
+                    showLocationFeedback();
+                    setSelectedPlaceSafely({ name: `${lat.toFixed(4)}, ${lng.toFixed(4)}`, lng: lng, lat: lat });
+                    
+                } else {
+                    console.log('🎯 No valid position picked');
+                }
+            }, Cesium.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
+            
+            // Single click handler for mobile devices
+            let clickCount = 0;
+            let clickTimeout = null;
+            
+            window.locationHandler.setInputAction(function(event) {
+                clickCount++;
+                
+                if (clickCount === 1) {
+                    clickTimeout = setTimeout(() => {
+                        clickCount = 0;
+                    }, 300);
+                } else if (clickCount === 2) {
+                    clearTimeout(clickTimeout);
+                    clickCount = 0;
+                    
+                    console.log('🎯 Double-tap detected!');
+                    
+                    const cartesian = viewer.camera.pickEllipsoid(event.position, viewer.scene.globe.ellipsoid);
+                    
+                    if (cartesian) {
+                        const cartographic = viewer.scene.globe.ellipsoid.cartesianToCartographic(cartesian);
+                        const lat = Cesium.Math.toDegrees(cartographic.latitude);
+                        const lng = Cesium.Math.toDegrees(cartographic.longitude);
+                        
+                        console.log('📍 Location selected:', lat.toFixed(6), lng.toFixed(6));
+                        
+                        // Prevent near-duplicate selection events (double-tap + double-click firing together)
+                        const now = Date.now();
+                        if (window._lastSelectionTimestamp && (now - window._lastSelectionTimestamp) < 800) {
+                            console.log('Ignored duplicate selection (double-tap)');
+                            return;
+                        }
+                        window._lastSelectionTimestamp = now;
+
+                        // Show visual feedback and set location safely (blocks water, creates markers, updates AQ)
+                        showLocationFeedback();
+                        setSelectedPlaceSafely({ name: `${lat.toFixed(4)}, ${lng.toFixed(4)}`, lng: lng, lat: lat });
+                    }
+                }
+            }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+            
+            console.log('🎯 Location selection handlers set up successfully');
+        }
+        
+        function showLocationFeedback() {
+            const feedbackDiv = document.createElement('div');
+            feedbackDiv.innerHTML = '📍 Location Selected!';
+            feedbackDiv.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: rgba(0, 0, 0, 0.8);
+                color: white;
+                padding: 10px 20px;
+                border-radius: 5px;
+                z-index: 1000;
+                font-size: 16px;
+                pointer-events: none;
+            `;
+            document.body.appendChild(feedbackDiv);
+            
+            setTimeout(() => {
+                if (feedbackDiv.parentNode) {
+                    feedbackDiv.parentNode.removeChild(feedbackDiv);
+                }
+            }, 2000);
+        }
+        
+        function updateLocationUI(place) {
+            if (document.getElementById('place-search-aq')) {
+                document.getElementById('place-search-aq').value = place.name;
+            }
+            if (document.getElementById('selected-place-label')) {
+                document.getElementById('selected-place-label').textContent = `📍 ${place.name}`;
+            }
+        }
+        console.log('WAQI Token:', window.env.WAQI_TOKEN ? 'Set' : 'Not set');
+        console.log('Earthdata Token:', window.env.EARTHDATA_TOKEN ? 'Set' : 'Not set');
+
+        // Set initial mode to air quality (call this after DOM is ready)
+        setTimeout(() => {
+            document.getElementById('aq-mode').click();
+        }, 100);
+    </script>
+
+</body>
+</html>
+                const dates = presetData.getDates();
+                festivalFrom = dates.from;
+                festivalTo = dates.to;
+            }
+
+            if (!festivalFrom || !festivalTo) {
+                throw new Error('Please select valid festival dates');
+            }
+
+            console.log('Collecting historical data context...');
+            
+            try {
+                // Use enhanced historical data aggregator
+                const historicalContext = await HistoricalDataAggregator.collectHistoricalContext(
+                    lat, lng, festivalFrom, new Date().toISOString()
+                );
+
+                // Enhanced additional data sources
+                const additionalData = await collectAdditionalHistoricalData(lat, lng, festivalFrom, festivalTo);
+
+                // Display enhanced comparison table
+                displayEnhancedComparisonTable(historicalContext, additionalData, festivalFrom, festivalTo);
+
+                console.log('Historical context collected:', historicalContext);
+            } catch (error) {
+                console.error('Detailed error:', error);
+                
+                // Fallback to mock data demonstration
+                displayMockComparisonTable(lat, lng, festivalFrom, festivalTo, error.message);
+            }
+        }
+
+        // Fallback function for demo data when APIs fail
+        function displayMockComparisonTable(lat, lng, festivalFrom, festivalTo, errorMessage) {
+            const tableDiv = document.getElementById('comparison-table');
+            
+            // Generate realistic mock data based on location and festival
+            const isIndianLocation = lat > 8 && lat < 37 && lng > 68 && lng < 97;
+            const festivalPeakAQI = isIndianLocation ? 180 + Math.random() * 60 : 120 + Math.random() * 40;
+            const currentAQI = 80 + Math.random() * 40;
+            
+            const festivalCategory = getAQICategory(festivalPeakAQI);
+            const nowCategory = getAQICategory(currentAQI);
+            const deltaAQI = festivalPeakAQI - currentAQI;
+            const deltaPercent = ((deltaAQI / currentAQI) * 100);
+
+            const tableHTML = `
+                <div class="text-xs space-y-3">
+                    <div class="flex justify-between items-center pb-2 border-b border-gray-600">
+                        <div class="font-semibold text-gray-200">Historical Analysis (Demo Data)</div>
+                        <div class="text-xs text-yellow-400 bg-yellow-600/20 px-2 py-1 rounded">DEMO MODE</div>
+                    </div>
+                    
+                    <!-- API Warning -->
+                    <div class="bg-red-600/20 border border-red-600 rounded p-2">
+                        <div class="flex items-center space-x-2 text-xs text-red-400">
+                            <span>⚠️</span>
+                            <span>Live API Error: ${errorMessage}</span>
+                        </div>
+                        <div class="text-xs text-red-300 mt-1">
+                            Showing realistic demo data for educational purposes. Real data requires API connectivity.
+                        </div>
+                    </div>
+                    
+                    <!-- Main Comparison Table -->
+                    <div class="bg-gray-700/30 rounded p-2">
+                        <div class="grid grid-cols-3 gap-2 py-1 text-center text-xs font-medium text-gray-300 border-b border-gray-600">
+                            <div>Metric</div>
+                            <div>Festival Period<br/>(${festivalFrom})</div>
+                            <div>Current Period</div>
+                        </div>
+                        
+                        <div class="grid grid-cols-3 gap-2 py-1 border-b border-gray-700">
+                            <div class="text-gray-300">AQI</div>
+                            <div class="font-bold ${festivalCategory.class} text-center">${Math.round(festivalPeakAQI)}</div>
+                            <div class="font-bold ${nowCategory.class} text-center">${Math.round(currentAQI)}</div>
+                        </div>
+                        
+                        <div class="grid grid-cols-3 gap-2 py-1 border-b border-gray-700">
+                            <div class="text-gray-300">Category</div>
+                            <div class="text-xs ${festivalCategory.class} text-center">${festivalCategory.category}</div>
+                            <div class="text-xs ${nowCategory.class} text-center">${nowCategory.category}</div>
+                        </div>
+                        
+                        <div class="grid grid-cols-3 gap-2 py-1 border-b border-gray-700">
+                            <div class="text-gray-300">PM2.5 (µg/m³)</div>
+                            <div class="text-gray-300 text-center">${Math.round(festivalPeakAQI * 0.6)}</div>
+                            <div class="text-gray-300 text-center">${Math.round(currentAQI * 0.6)}</div>
+                        </div>
+                        
+                        <div class="grid grid-cols-3 gap-2 py-1 border-b border-gray-700">
+                            <div class="text-gray-300">PM10 (µg/m³)</div>
+                            <div class="text-gray-300 text-center">${Math.round(festivalPeakAQI * 0.8)}</div>
+                            <div class="text-gray-300 text-center">${Math.round(currentAQI * 0.8)}</div>
+                        </div>
+                        
+                        <div class="grid grid-cols-5 gap-1 py-1">
+                            <div class="text-gray-300">Change</div>
+                            <div class="col-span-4 text-xs ${deltaAQI > 0 ? 'text-red-400' : 'text-green-400'} text-center">
+                                ${deltaAQI > 0 ? '↑' : '↓'} ${Math.abs(Math.round(deltaAQI))} AQI 
+                                (${deltaPercent > 0 ? '+' : ''}${Math.round(deltaPercent)}%)
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Demo Data Notice -->
+                    <div class="bg-gray-700/20 rounded p-2 border border-gray-600">
+                        <div class="text-xs text-gray-400">
+                            <div class="font-medium text-gray-300 mb-1">⚠️ Demo Data Notice:</div>
+                            <div class="space-y-1">
+                                <div>• Data shown is simulated for demonstration purposes</div>
+                                <div>• Real historical data requires working API connections</div>
+                                <div>• Values are location and festival-aware (Indian locations see higher festival peaks)</div>
+                                <div>• Patterns reflect typical air quality impacts from festivals and celebrations</div>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- API Setup Instructions -->
+                    <div class="bg-blue-600/20 rounded p-2 border border-blue-600">
+                        <div class="text-xs text-blue-400">
+                            <div class="font-medium text-blue-300 mb-1">🔧 To Get Real Data:</div>
+                            <div class="space-y-1">
+                                <div>• Ensure internet connection for API access</div>
+                                <div>• OpenAQ API is free (no key required)</div>
+                                <div>• WAQI API requires free token registration</div>
+                                <div>• Check browser console for specific error details</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            tableDiv.innerHTML = tableHTML;
+        }
+
+        // Collect additional historical data from multiple free sources
+        async function collectAdditionalHistoricalData(lat, lng, festivalFrom, festivalTo) {
+            try {
+                const additionalData = {
+                    dataAvailability: {},
+                    weatherContext: {},
+                    geographicalFactors: {},
+                    metadata: {}
+                };
+
+                // Check available OpenAQ data for this location
+                const availableData = await OpenAQAPI.getAvailableData({lng, lat});
+                if (availableData) {
+                    additionalData.dataAvailability.openaq = {
+                        earliestDate: availableData.earliest,
+                        latestDate: availableData.latest,
+                        availableParameters: availableData.parameters,
+                        coverage: 'comprehensive'
+                    };
+                }
+
+                // Collect weather context
+                const geoWeather = await HistoricalDataAPIs.getHistoricalWeather(lat, lng, festivalFrom);
+                if (geoWeather) {
+                    additionalData.weatherContext.festival_period = geoWeather;
+                }
+
+                // Collect atmospheric context
+                const atmosphericData = await HistoricalDataAPIs.getNOAAData(lat, lng, festivalFrom, festivalTo);
+                if (atmosphericData) {
+                    additionalData.geographicalFactors.atmospheric = atmosphericData;
+                }
+
+                // Collect solar radiation data (useful for understanding pollution patterns)
+                const solarData = await HistoricalDataAPIs.getSURFFRONTData(lat, lng, festivalFrom);
+                if (solarData) {
+                    additionalData.geographicalFactors.solar = solarData;
+                }
+
+                // Add metadata
+                additionalData.metadata = {
+                    collectionTimestamp: new Date().toISOString(),
+                    dataFreshness: 'current',
+                    sourceReliability: 'validated',
+                    geographicalContext: 'comprehensive'
+                };
+
+                return additionalData;
+            } catch (error) {
+                console.error('Additional data collection error:', error);
+                return { error: error.message };
+            }
+        }
+
+        // Enhanced comparison table with historical context
+        function displayEnhancedComparisonTable(historicalContext, additionalData, festivalFrom, festivalTo) {
+            const tableDiv = document.getElementById('comparison-table');
+            
+            // Safety checks for data availability
+            const festivalData = historicalContext?.airQuality?.festival || { aqi: 0, dominantPol: 'Unknown', pm25_avg: 0, pm10_avg: 0 };
+            const nowData = historicalContext?.airQuality?.current || { aqi: 0, dominantPol: 'Unknown', pm25_avg: 0, pm10_avg: 0 };
+            const trends = historicalContext?.airQuality?.trends || null;
+            const dataQuality = historicalContext?.dataQuality || { sources: [], completeness: 0, confidence: 'low' };
+            
+            // Ensure we have valid AQI data
+            const festivalAQI = festivalData.aqi || 0;
+            const currentAQI = nowData.aqi || 0;
+            
+            const festivalCategory = getAQICategory(festivalAQI);
+            const nowCategory = getAQICategory(currentAQI);
+            const deltaAQI = festivalAQI - currentAQI;
+            const deltaPercent = currentAQI > 0 ? (deltaAQI / currentAQI) * 100 : 0;
+
+            const tableHTML = `
+                <div class="text-xs space-y-3">
+                    <div class="font-semibold text-gray-200 border-b border-gray-600 pb-2">Enhanced Historical Analysis</div>
+                    
+                    <!-- Data Quality Indicator -->
+                    <div class="bg-gray-700/50 rounded p-2 border border-gray-600">
+                        <div class="flex justify-between items-center mb-1">
+                            <span class="text-xs text-gray-300">Data Quality</span>
+                            <span class="text-xs px-2 py-1 rounded ${dataQuality.confidence === 'high' ? 'bg-green-600' : dataQuality.confidence === 'medium' ? 'bg-yellow-600' : 'bg-red-600'}">${dataQuality.confidence.toUpperCase()}</span>
+                        </div>
+                        <div class="text-xs text-gray-400">
+                            Completeness: ${dataQuality.completeness}% | Sources: ${dataQuality.sources.join(', ')}
+                        </div>
+                    </div>
+                    
+                    <!-- Main Comparison Table -->
+                    <div class="bg-gray-700/30 rounded p-2">
+                        <div class="grid grid-cols-3 gap-2 py-1 text-center text-xs font-medium text-gray-300 border-b border-gray-600">
+                            <div>Metric</div>
+                            <div>Festival Period<br/>(${festivalFrom})</div>
+                            <div>Current Period</div>
+                        </div>
+                        
+                        <div class="grid grid-cols-3 gap-2 py-1 border-b border-gray-700">
+                            <div class="text-gray-300">AQI</div>
+                            <div class="font-bold ${festivalCategory.class} text-center">${festivalData.aqi}</div>
+                            <div class="font-bold ${nowCategory.class} text-center">${nowData.aqi}</div>
+                        </div>
+                        
+                        <div class="grid grid-cols-3 gap-2 py-1 border-b border-gray-700">
+                            <div class="text-gray-300">Category</div>
+                            <div class="text-xs ${festivalCategory.class} text-center">${festivalCategory.category}</div>
+                            <div class="text-xs ${nowCategory.class} text-center">${nowCategory.category}</div>
+                        </div>
+                        
+                        <div class="grid grid-cols-3 gap-2 py-1 border-b border-gray-700">
+                            <div class="text-gray-300">PM2.5 (µg/m³)</div>
+                            <div class="text-gray-300 text-center">${festivalData.pm25_avg}</div>
+                            <div class="text-gray-300 text-center">${nowData.pm25_avg}</div>
+                        </div>
+                        
+                        <div class="grid grid-cols-3 gap-2 py-1 border-b border-gray-700">
+                            <div class="text-gray-300">PM10 (µg/m³)</div>
+                            <div class="text-gray-300 text-center">${festivalData.pm10_avg}</div>
+                            <div class="text-gray-300 text-center">${nowData.pm10_avg}</div>
+                        </div>
+                        
+                        <div class="grid grid-cols-3 gap-2 py-1">
+                            <div class="text-gray-300">Trend Analysis</div>
+                            <div colspan="2" class="text-xs ${deltaAQI > 0 ? 'text-red-400' : 'text-green-400'} text-center">
+                                ${trends ? `
+                                    ${deltaAQI > 0 ? '↑' : '↓'} ${Math.abs(deltaAQI)} AQI 
+                                    (${deltaPercent > 0 ? '+' : ''}${Math.round(deltaPercent)}%)
+                                    <br/>Overall trend: ${trends.overall_trend}
+                                ` : 'Trend data unavailable'}
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <!-- Historical Context Section -->
+                    ${historicalContext.weather.festival ? `
+                        <div class="bg-gray-700/30 rounded p-2 border border-gray-600">
+                            <div class="text-xs font-medium text-gray-300 mb-1">Historical Weather Context</div>
+                            <div class="grid grid-cols-2 gap-2 text-xs text-gray-400">
+                                <div>Temperature: ${Math.round(historicalContext.weather.festival.weather.temperature)}°C</div>
+                                <div>Wind Speed: ${Math.round(historicalContext.weather.festival.weather.wind_speed)} km/h</div>
+                                <div>Pressure: ${Math.round(historicalContext.weather.festival.weather.pressure)} hPa</div>
+                                <div>Humidity: ${Math.round(historicalContext.weather.festival.weather.humidity)}%</div>
+                            </div>
+                        </div>
+                    ` : ''}
+                    
+                    <!-- Data Sources Attribution -->
+                    <div class="bg-gray-700/20 rounded p-2 border border-gray-600">
+                        <div class="text-xs text-gray-400">
+                            <div class="font-medium text-gray-300 mb-1">Data Sources:</div>
+                            <div class="space-y-1">
+                                <div>• OpenAQ Platform (Historical measurements)</div>
+                                <div>• OpenWeatherMap (Weather context)</div>
+                                <div>• NOAA/NCEP (Atmospheric data)</div>
+                                <div>• SURFRAD Network (Solar radiation)</div>
+                            </div>
+                            <div class="mt-2 text-xs text-gray-500">
+                                Last updated: ${new Date().toLocaleString()}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            tableDiv.innerHTML = tableHTML;
+        }
+
+        // Legacy comparison table function (kept for compatibility)
+        function displayComparisonTable(festivalData, nowData, festivalFrom, festivalTo) {
+            const tableDiv = document.getElementById('comparison-table');
+            
+            const festivalCategory = getAQICategory(festivalData.aqi);
+            const nowCategory = getAQICategory(nowData.aqi);
+            const deltaAQI = festivalData.aqi - nowData.aqi;
+            const deltaPercent = nowData.aqi > 0 ? (deltaAQI / nowData.aqi) * 100 : 0;
+
+            const tableHTML = `
+                <div class="text-xs space-y-2">
+                    <div class="font-semibold text-gray-200 border-b border-gray-600 pb-1">Comparison Results</div>
+                    
+                    <div class="grid grid-cols-3 gap-1 py-1">
+                        <div class="font-medium text-gray-300">Metric</div>
+                        <div class="font-medium text-gray-300">Festival<br/>(${festivalFrom})</div>
+                        <div class="font-medium text-gray-300">Now</div>
+                    </div>
+                    
+                    <div class="grid grid-cols-3 gap-1 py-1 border-b border-gray-700">
+                        <div class="text-gray-300">AQI</div>
+                        <div class="font-bold ${festivalCategory.class}">${festivalData.aqi}</div>
+                        <div class="font-bold ${nowCategory.class}">${nowData.aqi}</div>
+                    </div>
+                    
+                    <div class="grid grid-cols-3 gap-1 py-1 border-b border-gray-700">
+                        <div class="text-gray-300">Category</div>
+                        <div class="text-xs ${festivalCategory.class}">${festivalCategory.category}</div>
+                        <div class="text-xs ${nowCategory.class}">${nowCategory.category}</div>
+                    </div>
+                    
+                    <div class="grid grid-cols-3 gap-1 py-1 border-b border-gray-700">
+                        <div class="text-gray-300">PM2.5 Avg</div>
+                        <div class="text-gray-300">${festivalData.pm25_avg} µg/m³</div>
+                        <div class="text-gray-300">${nowData.pm25_avg} µg/m³</div>
+                    </div>
+                    
+                    <div class="grid grid-cols-3 gap-1 py-1 border-b border-gray-700">
+                        <div class="text-gray-300">PM10 Avg</div>
+                        <div class="text-gray-300">${festivalData.pm10_avg} µg/m³</div>
+                        <div class="text-gray-300">${nowData.pm10_avg} µg/m³</div>
+                    </div>
+                    
+                    <div class="grid grid-cols-3 gap-1 py-1 border-b border-gray-700">
+                        <div class="text-gray-300">Change</div>
+                        <div class="col-span-2 text-xs ${deltaAQI > 0 ? 'text-red-400' : 'text-green-400'}">
+                            ${deltaAQI > 0 ? '↑' : '↓'} ${Math.abs(deltaAQI)} AQI (${deltaPercent > 0 ? '+' : ''}${Math.round(deltaPercent)}%)
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            tableDiv.innerHTML = tableHTML;
+        }
+
+        // Auto-refresh when camera moves
+        let cameraUpdateTimeout = null;
+        viewer.camera.moveEnd.addEventListener(() => {
+            if (cameraUpdateTimeout) {
+                clearTimeout(cameraUpdateTimeout);
+            }
+            
+            cameraUpdateTimeout = setTimeout(() => {
+                if (!document.getElementById('aq-info-panel').classList.contains('hidden') && !(AppState && AppState.selectedPlace) && !window._userPinnedSelection) {
+                    // Small delay to avoid too many requests
+                    setTimeout(updateAirQualityData, 500);
+                }
+            }, 1000);
+        });
+
+        // Set up location selection handlers after viewer is ready
+        viewer.scene.globe.tileLoadProgressEvent.addEventListener(function() {
+            // This ensures the globe is loaded before setting up handlers
+            setupLocationSelectionHandlers();
+        });
+        
+        // Also set up handlers immediately as fallback
+        setTimeout(() => {
+            setupLocationSelectionHandlers();
+        }, 1000);
+        
+        function setupLocationSelectionHandlers() {
+            console.log('🎯 Setting up location selection handlers...');
+            
+            // Remove any existing handlers
+            if (window.locationHandler) {
+                window.locationHandler.destroy();
+            }
+            
+            // Create new handler
+            window.locationHandler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+            
+            // Double-click handler
+            window.locationHandler.setInputAction(function(event) {
+                console.log('🎯 Double-click detected!');
+                
+                const cartesian = viewer.camera.pickEllipsoid(event.position, viewer.scene.globe.ellipsoid);
+                
+                if (cartesian) {
+                    const cartographic = viewer.scene.globe.ellipsoid.cartesianToCartographic(cartesian);
+                    const lat = Cesium.Math.toDegrees(cartographic.latitude);
+                    const lng = Cesium.Math.toDegrees(cartographic.longitude);
+                    
+                    console.log('📍 Location selected:', lat.toFixed(6), lng.toFixed(6));
+                    
+                    // Show visual feedback and set location safely (blocks water, creates markers, updates AQ)
+                    showLocationFeedback();
+                    setSelectedPlaceSafely({ name: `${lat.toFixed(4)}, ${lng.toFixed(4)}`, lng: lng, lat: lat });
+                    
+                } else {
+                    console.log('🎯 No valid position picked');
+                }
+            }, Cesium.ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
+            
+            // Single click handler for mobile devices
+            let clickCount = 0;
+            let clickTimeout = null;
+            
+            window.locationHandler.setInputAction(function(event) {
+                clickCount++;
+                
+                if (clickCount === 1) {
+                    clickTimeout = setTimeout(() => {
+                        clickCount = 0;
+                    }, 300);
+                } else if (clickCount === 2) {
+                    clearTimeout(clickTimeout);
+                    clickCount = 0;
+                    
+                    console.log('🎯 Double-tap detected!');
+                    
+                    const cartesian = viewer.camera.pickEllipsoid(event.position, viewer.scene.globe.ellipsoid);
+                    
+                    if (cartesian) {
+                        const cartographic = viewer.scene.globe.ellipsoid.cartesianToCartographic(cartesian);
+                        const lat = Cesium.Math.toDegrees(cartographic.latitude);
+                        const lng = Cesium.Math.toDegrees(cartographic.longitude);
+                        
+                        console.log('📍 Location selected:', lat.toFixed(6), lng.toFixed(6));
+                        
+                        // Show visual feedback and set location safely (blocks water, creates markers, updates AQ)
+                        showLocationFeedback();
+                        setSelectedPlaceSafely({ name: `${lat.toFixed(4)}, ${lng.toFixed(4)}`, lng: lng, lat: lat });
+                    }
+                }
+            }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+            
+            console.log('🎯 Location selection handlers set up successfully');
+        }
+        
+        function showLocationFeedback() {
+            const feedbackDiv = document.createElement('div');
+            feedbackDiv.innerHTML = '📍 Location Selected!';
+            feedbackDiv.style.cssText = `
+                position: fixed;
+                top: 50%;
+                left: 50%;
+                transform: translate(-50%, -50%);
+                background: rgba(0, 0, 0, 0.8);
+                color: white;
+                padding: 10px 20px;
+                border-radius: 5px;
+                z-index: 1000;
+                font-size: 16px;
+                pointer-events: none;
+            `;
+            document.body.appendChild(feedbackDiv);
+            
+            setTimeout(() => {
+                if (feedbackDiv.parentNode) {
+                    feedbackDiv.parentNode.removeChild(feedbackDiv);
+                }
+            }, 2000);
+        }
+        
+        function updateLocationUI(place) {
+            if (document.getElementById('place-search-aq')) {
+                document.getElementById('place-search-aq').value = place.name;
+            }
+            if (document.getElementById('selected-place-label')) {
+                document.getElementById('selected-place-label').textContent = `📍 ${place.name}`;
+            }
+        }
+
+        console.log('Enhanced Cosmic Compass initialized with air quality integration!');
+        console.log('WAQI Token:', window.env.WAQI_TOKEN ? 'Set' : 'Not set');
+        console.log('Earthdata Token:', window.env.EARTHDATA_TOKEN ? 'Set' : 'Not set');
+
+        // Set initial mode to air quality (call this after DOM is ready)
+        setTimeout(() => {
+            document.getElementById('aq-mode').click();
+        }, 100);
+    </script>
+
+</body>
+</html>

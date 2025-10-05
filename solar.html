@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Solar System Simulation</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+    <!-- Load Three.js library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <!-- Load OrbitControls -->
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+    <style>
+        body {
+            margin: 0;
+            font-family: 'Inter', sans-serif;
+            background-color: #000000;
+            color: #ffffff;
+            overflow: hidden; /* Prevent scrollbars from appearing */
+        }
+        .control-panel {
+            position: absolute;
+            background-color: rgba(0, 0, 0, 0.6);
+            padding: 1rem;
+            border-radius: 0.5rem;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            z-index: 10;
+        }
+        #info-panel {
+            top: 20px;
+            left: 20px;
+            max-width: 300px;
+        }
+        #controls-bottom {
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            display: flex;
+            align-items: center;
+            gap: 1.5rem;
+        }
+        #mode-controls {
+            top: 20px;
+            right: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 1rem;
+        }
+        .control-group {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+        .control-group label {
+            font-weight: 500;
+        }
+        .control-group button {
+            background-color: #4a5568;
+            padding: 0.25rem 0.75rem;
+            border-radius: 0.25rem;
+            font-size: 0.9rem;
+        }
+         .control-group button:hover {
+            background-color: #2d3748;
+         }
+    </style>
+    <link rel="icon" href="data:,">
+</head>
+<body>
+
+    <div id="info-panel" class="control-panel">
+        <h1 class="text-xl font-bold mb-2">Solar System</h1>
+        <p class="text-sm text-gray-300">
+            - Use your mouse to orbit (left-click & drag).
+            <br>
+            - Use the scroll wheel to zoom.
+            <br>
+            - Use controls to change speed and quality.
+            <br>
+            - Click on planets for AI descriptions!
+        </p>
+        
+        <!-- Planet Info Panel -->
+        <div id="planet-info" class="mt-4 hidden">
+            <h3 class="text-lg font-semibold text-cyan-400 mb-2" id="planet-title"></h3>
+            <div id="planet-description" class="text-sm text-gray-300 space-y-2"></div>
+            <button id="generate-description" class="mt-3 bg-purple-600 hover:bg-purple-500 text-white font-bold py-2 px-4 rounded-lg transition duration-300">Generate AI Description</button>
+            <div id="ai-status" class="text-xs text-gray-400 mt-1"></div>
+        </div>
+    </div>
+    
+    <div id="mode-controls" class="control-panel">
+        <div class="control-group">
+            <label for="speed-slider">Speed:</label>
+            <input id="speed-slider" type="range" min="0" max="10" value="1" step="0.1" class="w-32">
+        </div>
+        <div class="control-group">
+            <label>Quality:</label>
+            <button id="quality-toggle">High</button>
+        </div>
+    </div>
+
+    <div id="controls-bottom" class="control-panel">
+        <div class="control-group">
+            <label for="sunlight">Sunlight:</label>
+            <input id="sunlight" type="range" min="0" max="4" value="2" step="0.1" class="w-48">
+        </div>
+    </div>
+
+    <script>
+        window.onload = function () {
+            // Ensure THREE is loaded
+            if (typeof THREE === 'undefined') {
+                console.error('Three.js has not been loaded!');
+                return;
+            }
+            
+            let simulationSpeed = 1.0;
+            let isHighQuality = true;
+            
+            // --- GEMINI AI INTEGRATION ---
+            const GEMINI_API_KEY = 'AIzaSyAJybyYRydbMT9FWK2riOa0TynPbUrBevc';
+            let selectedPlanet = null;
+            let planetDescriptions = {
+                'Sun': 'The Sun is a G-type main-sequence star that provides energy for life on Earth.',
+                'Mercury': 'Mercury is the smallest planet and closest to the Sun.',
+                'Venus': 'Venus is the hottest planet with a thick atmosphere.',
+                'Earth': 'Earth is our home planet with liquid water and life.',
+                'Mars': 'Mars is known as the Red Planet for its rusty color.',
+                'Jupiter': 'Jupiter is the largest planet with a Great Red Spot.',
+                'Saturn': 'Saturn is famous for its spectacular ring system.',
+                'Uranus': 'Uranus rotates on its side due to a unique tilt.',
+                'Neptune': 'Neptune has powerful winds and deep blue color.',
+                'Asteroid Belt': 'A region between Mars and Jupiter containing rocky debris.'
+            };
+            
+            async function generateGeminiDescription(prompt, context = '') {
+                try {
+                    const fullPrompt = context ? `${context}\n\n${prompt}` : prompt;
+                    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-pro:generateContent?key=${GEMINI_API_KEY}`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                        },
+                        body: JSON.stringify({
+                            contents: [{
+                                parts: [{
+                                    text: fullPrompt
+                                }]
+                            }]
+                        })
+                    });
+                    
+                    if (!response.ok) {
+                        throw new Error(`API Error: ${response.status}`);
+                    }
+                    
+                    const data = await response.json();
+                    return data.candidates?.[0]?.content?.parts?.[0]?.text || 'AI response unavailable';
+                } catch (error) {
+                    console.error('Gemini API Error:', error);
+                    return 'AI service temporarily unavailable. Please try again later.';
+                }
+            }
+
+            // Scene, Camera, and Renderer Setup
+            const scene = new THREE.Scene();
+            const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000);
+            const renderer = new THREE.WebGLRenderer({ antialias: true });
+            
+            function setQuality() {
+                if(isHighQuality) {
+                    renderer.setPixelRatio(window.devicePixelRatio);
+                } else {
+                    renderer.setPixelRatio(1);
+                }
+            }
+            setQuality();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            // Camera initial position
+            camera.position.set(0, 50, 140);
+
+            // Controls
+            const controls = new THREE.OrbitControls(camera, renderer.domElement);
+            
+            // Raycaster for planet interaction
+            const raycaster = new THREE.Raycaster();
+            const mouse = new THREE.Vector2();
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.minDistance = 10;
+            controls.maxDistance = 1000;
+
+            // Lighting
+            const pointLight = new THREE.PointLight(0xffffff, 2, 0, 2);
+            pointLight.position.set(0, 0, 0);
+            scene.add(pointLight);
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.1);
+            scene.add(ambientLight);
+            
+            // Create Sun with a solid color
+            const sunGeometry = new THREE.SphereGeometry(10, 32, 32);
+            const sunMaterial = new THREE.MeshBasicMaterial({ color: 0xFFD700 }); // Bright yellow
+            const sun = new THREE.Mesh(sunGeometry, sunMaterial);
+            sun.userData = { name: 'Sun' };
+            scene.add(sun);
+
+            // Planet Data with solid colors
+            const planetsData = [
+                { name: 'Mercury', size: 0.8, color: 0xAAAAAA, distance: 20, speed: 0.04 },
+                { name: 'Venus', size: 1.2, color: 0xFFE4B5, distance: 30, speed: 0.025 },
+                { name: 'Earth', size: 1.3, color: 0x4682B4, distance: 42, speed: 0.01 },
+                { name: 'Mars', size: 0.9, color: 0xD2691E, distance: 55, speed: 0.008 },
+                { name: 'Jupiter', size: 5, color: 0xD2B48C, distance: 80, speed: 0.004 },
+                { name: 'Saturn', size: 4, color: 0xF0E68C, distance: 115, speed: 0.002, rings: { inner: 5, outer: 8 } },
+                { name: 'Uranus', size: 3, color: 0xADD8E6, distance: 145, speed: 0.001 },
+                { name: 'Neptune', size: 2.8, color: 0x4169E1, distance: 170, speed: 0.0005 }
+            ];
+            
+            const planets = [];
+            
+            // Add Sun to planets array for highlighting
+            const sunPlanetData = { name: 'Sun', mesh: sun, size: 10 };
+            planets.push(sunPlanetData);
+
+            // Create Planets and their orbits
+            planetsData.forEach(planetData => {
+                const geometry = new THREE.SphereGeometry(planetData.size, 32, 32);
+                const material = new THREE.MeshStandardMaterial({ color: planetData.color, roughness: 0.8 });
+                const planet = new THREE.Mesh(geometry, material);
+                planet.userData = { name: planetData.name, planetData: planetData };
+                const planetObj = new THREE.Object3D();
+                planetObj.add(planet);
+                scene.add(planetObj);
+
+                if (planetData.rings) {
+                    const ringGeometry = new THREE.RingGeometry(planetData.rings.inner, planetData.rings.outer, 64);
+                    const ringMaterial = new THREE.MeshBasicMaterial({
+                        color: 0x808080, side: THREE.DoubleSide, transparent: true, opacity: 0.5
+                    });
+                    const rings = new THREE.Mesh(ringGeometry, ringMaterial);
+                    rings.rotation.x = -0.5 * Math.PI;
+                    planet.add(rings);
+                }
+
+                const orbitGeometry = new THREE.RingGeometry(planetData.distance, planetData.distance + 0.1, 128);
+                const orbitMaterial = new THREE.MeshBasicMaterial({ color: 0x333333, side: THREE.DoubleSide });
+                const orbit = new THREE.Mesh(orbitGeometry, orbitMaterial);
+                orbit.rotation.x = -0.5 * Math.PI;
+                scene.add(orbit);
+
+                planetData.mesh = planet;
+                planetData.obj = planetObj;
+                planets.push(planetData);
+            });
+
+            // Create Asteroid Belt
+            const asteroidBelt = new THREE.Object3D();
+            scene.add(asteroidBelt);
+            const asteroidCount = 2000;
+            for (let i = 0; i < asteroidCount; i++) {
+                const size = 0.05 + Math.random() * 0.2;
+                const asteroidGeometry = new THREE.SphereGeometry(size, 8, 8);
+                const asteroidMaterial = new THREE.MeshStandardMaterial({ color: 0x888888, roughness: 1.0 });
+                const asteroid = new THREE.Mesh(asteroidGeometry, asteroidMaterial);
+
+                const angle = Math.random() * Math.PI * 2;
+                const radius = 60 + Math.random() * 15;
+                
+                asteroid.position.set(
+                    Math.sin(angle) * radius,
+                    (Math.random() - 0.5) * 3,
+                    Math.cos(angle) * radius
+                );
+                asteroidBelt.add(asteroid);
+            }
+
+            // Mouse click handler for planet selection
+            function onMouseClick(event) {
+                event.preventDefault();
+                
+                mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+                mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+                
+                raycaster.setFromCamera(mouse, camera);
+                const intersects = raycaster.intersectObjects(scene.children.map(obj => obj.children[0]).filter(p => p && p.userData && p.userData.name));
+                
+                if (intersects.length > 0) {
+                    const clickedPlanet = intersects[0].object;
+                    selectedPlanet = clickedPlanet.userData.name;
+                    showPlanetInfo(clickedPlanet.userData.name);
+                }
+            }
+            
+            function showPlanetInfo(planetName) {
+                const planetInfoPanel = document.getElementById('planet-info');
+                const planetTitle = document.getElementById('planet-title');
+                const planetDescription = document.getElementById('planet-description');
+                
+                planetTitle.textContent = planetName;
+                planetDescription.textContent = planetDescriptions[planetName] || 'Click Generate AI Description for detailed information.';
+                
+                planetInfoPanel.classList.remove('hidden');
+                
+                // Highlight the selected planet
+                planets.forEach(p => {
+                    if (p.name === planetName) {
+                        p.mesh.material.emissive.setHex(0x444444);
+                    } else {
+                        p.mesh.material.emissive.setHex(0x000000);
+                    }
+                });
+            }
+            
+            renderer.domElement.addEventListener('click', onMouseClick);
+
+            // UI Controls Event Listeners
+            document.getElementById('sunlight').addEventListener('input', (e) => {
+                pointLight.intensity = parseFloat(e.target.value);
+            });
+            document.getElementById('speed-slider').addEventListener('input', (e) => {
+                simulationSpeed = parseFloat(e.target.value);
+            });
+            const qualityToggleButton = document.getElementById('quality-toggle');
+            qualityToggleButton.addEventListener('click', () => {
+                isHighQuality = !isHighQuality;
+                qualityToggleButton.textContent = isHighQuality ? 'High' : 'Low';
+                setQuality();
+            });
+            
+            // AI Description Generation
+            const generateDescriptionButton = document.getElementById('generate-description');
+            const aiStatus = document.getElementById('ai-status');
+            
+            generateDescriptionButton.addEventListener('click', async () => {
+                if (!selectedPlanet) return;
+                
+                aiStatus.textContent = 'Generating AI description...';
+                
+                const prompt = `Provide a comprehensive description of ${selectedPlanet} including:
+                
+                1. Basic facts (size, composition, distance from Sun)
+                2. Weather phenomena and atmosphere (if applicable)
+                3. Unique characteristics and features
+                4. Discovery history and interesting facts
+                5. Current exploration status or missions
+                
+                Format as engaging paragraphs suitable for educational content.`;
+
+                try {
+                    const description = await generateGeminiDescription(prompt, 'You are an astronomy educator explaining celestial objects to interested learners.');
+                    document.getElementById('planet-description').innerHTML = description.replace(/\n/g, '<br><br>');
+                    aiStatus.textContent = 'AI description generated!';
+                    setTimeout(() => { aiStatus.textContent = ''; }, 3000);
+                } catch (error) {
+                    aiStatus.textContent = 'Failed to generate description. Please try again.';
+                    setTimeout(() => { aiStatus.textContent = ''; }, 3000);
+                }
+            });
+
+            // Animation Loop
+            const clock = new THREE.Clock();
+            function animate() {
+                requestAnimationFrame(animate);
+                const deltaTime = clock.getDelta();
+                const elapsedTime = clock.getElapsedTime();
+
+                sun.rotation.y += 0.001 * simulationSpeed;
+                asteroidBelt.rotation.y += 0.0005 * simulationSpeed;
+
+                planets.forEach(planetData => {
+                    planetData.mesh.rotation.y += 0.05 * simulationSpeed;
+                    const angle = elapsedTime * planetData.speed * simulationSpeed;
+                    planetData.obj.position.x = Math.sin(angle) * planetData.distance;
+                    planetData.obj.position.z = Math.cos(angle) * planetData.distance;
+                });
+
+                controls.update();
+                renderer.render(scene, camera);
+            }
+
+            // Handle Window Resize
+            window.addEventListener('resize', () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                setQuality();
+            });
+
+            animate();
+        };
+    </script>
+</body>
+</html>
+
+
