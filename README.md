@@ -1,73 +1,64 @@
-# Welcome to your Lovable project
+# ClearFest 🌬️
 
-## Project info
+ClearFest is a comprehensive air quality monitoring and awareness platform designed specifically for India. It provides real-time AQI (Air Quality Index) data, actionable health information, community engagement through gamified quizzes, and personalized risk assessments to help individuals make informed decisions about their exposure to air pollution.
 
-**URL**: https://lovable.dev/projects/fcda9ead-b8ad-4fa4-aba1-f563e7208239
+## 🚀 Key Features
 
-## How can I edit this code?
+- **Real-Time AQI Monitoring**: Interactive dashboard with state-by-state data visualization, color-coded severity levels, and trend indicators.
+- **Personal Exposure Calculator**: Calculate your daily exposure based on activity type, duration, and local AQI.
+- **Dynamic Risk Assessment**: Multi-factor calculation considering AQI levels, age groups (child, adult, elderly), and pre-existing health conditions.
+- **Gamified Learning**: A reward-based quiz system with server-side validation to educate users about air quality without exposing answers to the client.
+- **Air Quality News**: Aggregated news filtered by alerts, positive developments, and research.
+- **Health Information Database**: Categorized health impacts by severity and demographics, providing actionable protective recommendations.
 
-There are several ways of editing your application.
+## 🛠️ Technology Stack
 
-**Use Lovable**
+- **Frontend**: React 18, TypeScript, Vite
+- **UI/Styling**: Tailwind CSS (custom design tokens), Shadcn/ui (Radix Primitives)
+- **State Management**: TanStack Query (React Query)
+- **Routing**: React Router DOM v6
+- **Backend & Database**: Lovable Cloud (Supabase), PostgreSQL
+- **Serverless**: Deno-based Edge Functions
 
-Simply visit the [Lovable Project](https://lovable.dev/projects/fcda9ead-b8ad-4fa4-aba1-f563e7208239) and start prompting.
+## ⚙️ Getting Started
 
-Changes made via Lovable will be committed automatically to this repo.
+### Prerequisites
 
-**Use your preferred IDE**
+- Node.js & npm installed
 
-If you want to work locally using your own IDE, you can clone this repo and push changes. Pushed changes will also be reflected in Lovable.
+### Local Development
 
-The only requirement is having Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
+1. **Clone the repository:**
+   ```bash
+   git clone https://github.com/Sudhanshunaik/NASA-Space-Apps-Challenge.git
+   cd NASA-Space-Apps-Challenge
+   ```
 
-Follow these steps:
+2. **Install dependencies:**
+   ```bash
+   npm install
+   ```
 
-```sh
-# Step 1: Clone the repository using the project's Git URL.
-git clone <YOUR_GIT_URL>
+3. **Set up environment variables:**
+   Create a `.env` file in the root directory and add your Supabase credentials:
+   ```env
+   VITE_SUPABASE_URL=your_supabase_url
+   VITE_SUPABASE_PUBLISHABLE_KEY=your_anon_key
+   VITE_SUPABASE_PROJECT_ID=your_project_id
+   ```
 
-# Step 2: Navigate to the project directory.
-cd <YOUR_PROJECT_NAME>
+4. **Start the development server:**
+   ```bash
+   npm run dev
+   ```
 
-# Step 3: Install the necessary dependencies.
-npm i
+5. Open your browser and visit `http://localhost:8080` (or the port specified in your terminal).
 
-# Step 4: Start the development server with auto-reloading and an instant preview.
-npm run dev
-```
+## 🔒 Security Architecture
 
-**Edit a file directly in GitHub**
+- **Row Level Security (RLS)**: Implemented on all Supabase tables to ensure users can only access appropriate data (e.g., users can only view/edit their own rewards).
+- **Secure Quiz Validation**: Quiz correct answers are never exposed to the client. Validation occurs entirely via secure Supabase Edge Functions.
 
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
+## 📚 Project Documentation
 
-**Use GitHub Codespaces**
-
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
-
-## What technologies are used for this project?
-
-This project is built with:
-
-- Vite
-- TypeScript
-- React
-- shadcn-ui
-- Tailwind CSS
-
-## How can I deploy this project?
-
-Simply open [Lovable](https://lovable.dev/projects/fcda9ead-b8ad-4fa4-aba1-f563e7208239) and click on Share -> Publish.
-
-## Can I connect a custom domain to my Lovable project?
-
-Yes, you can!
-
-To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
-
-Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+For a more detailed breakdown of the database schema, edge functions, UI components, and API integration points, please refer to the [Project Documentation](PROJECT_DOCUMENTATION.md) file included in this repository.
